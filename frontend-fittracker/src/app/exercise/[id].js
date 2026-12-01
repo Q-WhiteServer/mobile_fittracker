@@ -10,6 +10,7 @@ import { api } from '../../api';
 import { getCachedExercises, getPlans, addExerciseToPlan } from '../../localStore';
 import { Loading, Button, EmptyState } from '../../components/ui';
 import { colors } from '../../theme';
+import { useAuth } from '../../context/AuthContext';
 
 // ── Palet ─────────────────────────────────────────────────────────────────────
 const MINT    = '#10B981';
@@ -40,6 +41,8 @@ const THUMB_COLORS = ['#D1FAE5', '#DBEAFE', '#FEF3C7', '#FCE7F3', '#EDE9FE', '#F
 
 export default function ExerciseDetailScreen() {
   const { id } = useLocalSearchParams();
+  const { user } = useAuth();
+  const userId = user?.id_user;
   const [ex,            setEx]            = useState(null);
   const [loading,       setLoading]       = useState(true);
   const [plans,         setPlans]         = useState([]);
@@ -55,7 +58,7 @@ export default function ExerciseDetailScreen() {
           const res = await api.getExercise(id);
           setEx(res.exercise);
         } catch (e) {
-          const cached = await getCachedExercises();
+          const cached = await getCachedExercises(userId);
           setEx(cached.find((x) => String(x.id_exercise) === String(id)) || null);
         } finally {
           setLoading(false);
@@ -65,14 +68,14 @@ export default function ExerciseDetailScreen() {
   );
 
   async function loadPlans() {
-    setPlans(await getPlans());
+    setPlans(await getPlans(userId));
   }
 
   async function handleAddToPlan(planId) {
     if (!ex) return;
     setAdding(true);
     try {
-      await addExerciseToPlan(planId, ex, 3, 10);
+      await addExerciseToPlan(userId, planId, ex, 3, 10);
       Alert.alert('Berhasil', `${ex.nama_gerakan} ditambahkan ke jadwal.`);
       setShowPlanModal(false);
     } catch (e) {

@@ -6,15 +6,17 @@ import { api } from '../../api';
 import { getCachedGroups } from '../../localStore';
 import { Screen, Card, Badge, Button, Loading, EmptyState, SectionHeader } from '../../components/ui';
 import { colors, typography } from '../../theme';
-
+import { useAuth } from '../../context/AuthContext';
 export default function GroupDetailScreen() {
   const { id } = useLocalSearchParams();
-  const [group, setGroup] = useState(null);
-  const [members, setMembers] = useState([]);
+  const { isOnline, user } = useAuth();
+  const userId = user?.id_user;
+  const [group,     setGroup]     = useState(null);
+  const [members,   setMembers]   = useState([]);
   const [peranSaya, setPeranSaya] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [busy, setBusy] = useState(false);
-  const [groupError, setGroupError] = useState(null);
+  const [loading,   setLoading]   = useState(true);
+  const [busy,      setBusy]      = useState(false);
+  const [groupError,setGroupError]= useState(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -24,8 +26,8 @@ export default function GroupDetailScreen() {
       setMembers(res.members || []);
       setPeranSaya(res.peran_saya);
     } catch (e) {
-      // fallback ke cache
-      const cached = await getCachedGroups();
+      // fallback ke cache per-user
+      const cached = await getCachedGroups(userId);
       const g = cached.find((x) => String(x.id_group) === String(id));
       setGroup(g || null);
       setMembers([]);
@@ -42,11 +44,14 @@ export default function GroupDetailScreen() {
   );
 
   async function handleJoin() {
+    if (!isOnline) {
+      setGroupError('Bergabung memerlukan koneksi ke server.');
+      return;
+    }
     setBusy(true);
     try {
       await api.joinGroup(id);
       await load();
-      // Langsung masuk ke chat setelah bergabung
       router.replace({
         pathname: '/group/chat',
         params: { id, nama: group?.nama_group, anggota: group?.jumlah_anggota },
@@ -58,6 +63,10 @@ export default function GroupDetailScreen() {
   }
 
   async function handleLeave() {
+    if (!isOnline) {
+      setGroupError('Keluar grup memerlukan koneksi ke server.');
+      return;
+    }
     setBusy(true);
     try {
       await api.leaveGroup(id);

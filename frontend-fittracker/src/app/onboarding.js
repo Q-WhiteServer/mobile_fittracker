@@ -16,8 +16,11 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { colors } from '../theme';
 import { KEYS } from '../storage';
 import { saveProfile } from '../localStore';
+import { useAuth } from '../context/AuthContext';
 
 export default function OnboardingScreen() {
+  const { user } = useAuth();
+  const userId = user?.id_user;
   const [usia, setUsia] = useState('24');
   const [tinggi, setTinggi] = useState('160');
   const [berat, setBerat] = useState('69');
@@ -59,8 +62,8 @@ export default function OnboardingScreen() {
         menjaga_kebugaran:      'menjaga_kebugaran',
       };
 
-      // Simpan ke backend (dan cache lokal via saveProfile)
-      await saveProfile({
+      // Simpan ke backend (dan cache lokal per-user via saveProfile)
+      await saveProfile(userId, {
         usia:   Number(usia),
         tinggi: Number(tinggi),
         berat:  parseFloat(berat),

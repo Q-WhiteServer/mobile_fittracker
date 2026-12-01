@@ -232,9 +232,27 @@ app.get('/profile', authMiddleware, async (req, res) => {
 
 // PUT /profile -> buat/perbarui data diri (upsert)
 app.put('/profile', authMiddleware, async (req, res) => {
-  const { jenis_kelamin, usia, tinggi, berat, level_aktivitas, tujuan, catatan_kesehatan } = req.body || {};
+  const raw = req.body || {};
 
-  // Validasi
+  // Sanitasi: ubah string kosong dan 0 menjadi null agar ENUM & numerik MySQL tidak error
+  function toNullable(v) {
+    if (v === undefined || v === null || v === '' || v === 0) return null;
+    return v;
+  }
+  function toNullableNum(v) {
+    const n = Number(v);
+    return (v === null || v === undefined || v === '' || isNaN(n)) ? null : n;
+  }
+
+  const jenis_kelamin    = toNullable(raw.jenis_kelamin);
+  const level_aktivitas  = toNullable(raw.level_aktivitas);
+  const tujuan           = toNullable(raw.tujuan);
+  const catatan_kesehatan= toNullable(raw.catatan_kesehatan);
+  const usia             = toNullableNum(raw.usia);
+  const tinggi           = toNullableNum(raw.tinggi);
+  const berat            = toNullableNum(raw.berat);
+
+  // Validasi — hanya jika nilai tidak null
   if (jenis_kelamin != null && !['L', 'P'].includes(jenis_kelamin)) {
     return res.status(400).json({ pesan: 'Jenis kelamin harus "L" atau "P".' });
   }
@@ -244,14 +262,14 @@ app.put('/profile', authMiddleware, async (req, res) => {
   if (tujuan != null && !isValidEnum(tujuan, TUJUAN_VALID)) {
     return res.status(400).json({ pesan: 'Tujuan tidak valid.' });
   }
-  if (usia != null && (isNaN(usia) || usia < 5 || usia > 120)) {
-    return res.status(400).json({ pesan: 'Usia tidak valid.' });
+  if (usia != null && (usia < 5 || usia > 120)) {
+    return res.status(400).json({ pesan: 'Usia tidak valid (harus 5–120).' });
   }
-  if (tinggi != null && (isNaN(tinggi) || tinggi < 50 || tinggi > 300)) {
-    return res.status(400).json({ pesan: 'Tinggi (cm) tidak valid.' });
+  if (tinggi != null && (tinggi < 50 || tinggi > 300)) {
+    return res.status(400).json({ pesan: 'Tinggi (cm) tidak valid (harus 50–300).' });
   }
-  if (berat != null && (isNaN(berat) || berat < 20 || berat > 500)) {
-    return res.status(400).json({ pesan: 'Berat (kg) tidak valid.' });
+  if (berat != null && (berat < 20 || berat > 500)) {
+    return res.status(400).json({ pesan: 'Berat (kg) tidak valid (harus 20–500).' });
   }
 
   try {
@@ -260,19 +278,31 @@ app.put('/profile', authMiddleware, async (req, res) => {
         (id_user, jenis_kelamin, usia, tinggi, berat, level_aktivitas, tujuan, catatan_kesehatan)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
        ON DUPLICATE KEY UPDATE
-        jenis_kelamin = VALUES(jenis_kelamin),
-        usia = VALUES(usia),
-        tinggi = VALUES(tinggi),
-        berat = VALUES(berat),
-        level_aktivitas = VALUES(level_aktivitas),
-        tujuan = VALUES(tujuan),
+        jenis_kelamin     = VALUES(jenis_kelamin),
+        usia              = VALUES(usia),
+        tinggi            = VALUES(tinggi),
+        berat             = VALUES(berat),
+        level_aktivitas   = VALUES(level_aktivitas),
+        tujuan            = VALUES(tujuan),
         catatan_kesehatan = VALUES(catatan_kesehatan)`,
-      [req.user.id_user, jenis_kelamin || null, usia || null, tinggi || null, berat || null, level_aktivitas || null, tujuan || null, catatan_kesehatan || null]
+      [req.user.id_user, jenis_kelamin, usia, tinggi, berat, level_aktivitas, tujuan, catatan_kesehatan]
     );
+
+    // Jika berat diisi, simpan/perbarui riwayat berat hari ini ke weight_logs
+    if (berat != null) {
+      const today = new Date().toISOString().slice(0, 10);
+      await pool.query(
+        `INSERT INTO weight_logs (id_user, berat, tanggal)
+         VALUES (?, ?, ?)
+         ON DUPLICATE KEY UPDATE berat = VALUES(berat)`,
+        [req.user.id_user, berat, today]
+      );
+    }
+
     return res.json({ pesan: 'Profil berhasil disimpan.' });
   } catch (error) {
     console.error('❌ Error PUT /profile:', error.message);
-    return res.status(500).json({ pesan: 'Terjadi kesalahan pada server.' });
+    return res.status(500).json({ pesan: 'Terjadi kesalahan pada server.', detail: error.message });
   }
 });
 

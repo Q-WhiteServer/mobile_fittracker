@@ -15,6 +15,8 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from 'expo-router';
 import { api } from '../../api';
+import { saveWeight as saveWeightLocal } from '../../localStore';
+import { useAuth } from '../../context/AuthContext';
 
 // ── Palet ─────────────────────────────────────────────────────────────────────
 const MINT    = '#10B981';
@@ -161,6 +163,8 @@ function StatCard({ icon, value, unit, label }) {
 // ═══════════════════════════════════════════════════════════════════════════════
 export default function ReportsScreen() {
   const now = new Date();
+  const { user } = useAuth();
+  const userId = user?.id_user;
 
   const [year,  setYear]  = useState(now.getFullYear());
   const [month, setMonth] = useState(now.getMonth() + 1);
@@ -229,13 +233,18 @@ export default function ReportsScreen() {
     }
     setSavingWeight(true);
     try {
-      await api.logWeight({ berat: v, tanggal: new Date().toISOString().slice(0, 10) });
+      const tanggal = new Date().toISOString().slice(0, 10);
+      // Gunakan localStore.saveWeight — simpan lokal per-user + queue jika offline
+      await saveWeightLocal(userId, v, tanggal);
       setShowWeightModal(false);
       setWeightInput('');
-      const res = await api.getMonthlyReport(bulanStr);
-      setData(res);
+      // Reload data laporan — coba dari API, fallback ke local
+      try {
+        const res = await api.getMonthlyReport(bulanStr);
+        setData(res);
+      } catch { /* offline — data laporan tetap dari cache */ }
     } catch (e) {
-      Alert.alert('Gagal', e.message);
+      Alert.alert('Gagal', e.message || 'Tidak dapat menyimpan berat badan.');
     } finally { setSavingWeight(false); }
   }
 

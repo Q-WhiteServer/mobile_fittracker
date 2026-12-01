@@ -23,6 +23,7 @@ import {
 } from '../../localStore';
 import { Card, Field, Badge, Button, EmptyState, SectionHeader, Loading } from '../../components/ui';
 import { colors, typography } from '../../theme';
+import { useAuth } from '../../context/AuthContext';
 
 const HARI = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
 
@@ -66,6 +67,8 @@ function ExerciseItem({ pe, onRemove, onTimer, onLog }) {
 // ═══════════════════════════════════════════════════════════════════════════════
 export default function PlanDetailScreen() {
   const { id } = useLocalSearchParams();
+  const { user } = useAuth();
+  const userId = user?.id_user;
 
   // plan dari backend: { id_plan, nama_plan, tanggal, hari, catatan, exercises: [...] }
   const [plan,       setPlan]       = useState(null);
@@ -86,7 +89,7 @@ export default function PlanDetailScreen() {
     try {
       // Cari id_plan backend: id lokal bisa berupa string pendek, id backend integer
       // Cek lokal store untuk mapping id → id_plan
-      const localPlan = await getPlan(id);
+      const localPlan = await getPlan(userId, id);
       setPlanLocal(localPlan);
       const backendId = localPlan?.id_plan ?? id;
 
@@ -101,26 +104,26 @@ export default function PlanDetailScreen() {
     } catch {
       // Fallback ke AsyncStorage lokal
       setOffline(true);
-      const local = await getPlan(id);
+      const local = await getPlan(userId, id);
       setPlan(local);
     } finally {
       setLoading(false);
     }
-  }, [id]);
+  }, [id, userId]);
 
   // Load katalog latihan untuk modal tambah (dari cache / backend)
   const loadExercises = useCallback(async () => {
     try {
-      const cached = await getCachedExercises();
+      const cached = await getCachedExercises(userId);
       if (cached.length > 0) { setExercises(cached); return; }
       const res = await api.getExercises({});
       const list = res.exercises || [];
-      await cacheExercises(list);
+      await cacheExercises(userId, list);
       setExercises(list);
     } catch {
-      setExercises(await getCachedExercises());
+      setExercises(await getCachedExercises(userId));
     }
-  }, []);
+  }, [userId]);
 
   useFocusEffect(
     useCallback(() => {
@@ -149,9 +152,9 @@ export default function PlanDetailScreen() {
           target_reps: Number(pickReps) || 10,
         });
       } else {
-        // Fallback: simpan lokal
+        // Fallback: simpan lokal per-user
         const { addExerciseToPlan } = await import('../../localStore');
-        await addExerciseToPlan(id, ex, Number(pickSet) || 3, Number(pickReps) || 10);
+        await addExerciseToPlan(userId, id, ex, Number(pickSet) || 3, Number(pickReps) || 10);
       }
       await load();
       setShowAdd(false);
@@ -189,9 +192,9 @@ export default function PlanDetailScreen() {
                 exercises: remaining,
               });
             } else {
-              // Fallback lokal
+              // Fallback lokal per-user
               const { removeExerciseFromPlan } = await import('../../localStore');
-              await removeExerciseFromPlan(id, pe.id_plan_exercise);
+              await removeExerciseFromPlan(userId, id, pe.id_plan_exercise);
             }
             await load();
           } catch (e) {
@@ -214,8 +217,8 @@ export default function PlanDetailScreen() {
             if (!offline && backendId && !String(backendId).startsWith('l')) {
               await api.deletePlan(backendId);
             }
-            // Hapus dari lokal juga
-            await deletePlan(id);
+            // Hapus dari lokal per-user juga
+            await deletePlan(userId, id);
             router.replace('/(tabs)/schedule');
           } catch (e) {
             Alert.alert('Gagal', e.message || 'Tidak dapat menghapus jadwal.');

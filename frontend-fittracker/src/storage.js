@@ -1,21 +1,39 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
-// Kunci penyimpanan lokal (AsyncStorage) — aman & terisolasi di perangkat.
+// ── Kunci global (tidak per-user) ─────────────────────────────────────────────
 const TOKEN_KEY = '@fittracker_token';
-const USER_KEY = '@fittracker_user';
+const USER_KEY  = '@fittracker_user';
+
+// ── Kunci statis (tidak berubah, tidak per-user) ──────────────────────────────
 export const KEYS = {
-  EXERCISES:     '@fittracker_exercises',
-  PROFILE:       '@fittracker_profile',
-  PLANS:         '@fittracker_plans',
-  LOGS:          '@fittracker_logs',
-  GROUPS:        '@fittracker_groups',
-  SETTINGS:      '@fittracker_settings',
+  // Data per-user — semua key ini harus selalu diakses via userKey(userId, key)
+  EXERCISES:     'exercises',
+  PROFILE:       'profile',
+  PLANS:         'plans',
+  LOGS:          'logs',
+  WEIGHTS:       'weights',
+  GROUPS:        'groups',
+  SETTINGS:      'settings',
+  OFFLINE_QUEUE: 'offline_queue',
+  WEIGHT_QUEUE:  'weight_queue',
+  PROFILE_QUEUE: 'profile_queue',
+  PLAN_QUEUE:    'plan_queue',
+  LAST_SYNC:     'last_sync',
+  // Global (tidak per-user)
   ONBOARDING:    '@fittracker_onboarding_done',
-  OFFLINE_QUEUE: '@fittracker_offline_queue',   // antrian log yang gagal kirim
-  LAST_SYNC:     '@fittracker_last_sync',        // timestamp sinkronisasi terakhir
 };
 
-// --- Token & user (sesi login) ---
+/**
+ * Buat key AsyncStorage yang di-scope per user.
+ * Format: @fittracker_{userId}_{key}
+ * Ini mencegah data satu akun bocor ke akun lain di perangkat yang sama.
+ */
+export function userKey(userId, key) {
+  if (!userId) return `@fittracker_${key}`; // fallback jika userId belum ada
+  return `@fittracker_${userId}_${key}`;
+}
+
+// ── Token & user (sesi login) — global, tidak per-user ───────────────────────
 export async function getToken() {
   return AsyncStorage.getItem(TOKEN_KEY);
 }
@@ -36,7 +54,22 @@ export async function clearAuth() {
   await AsyncStorage.removeItem(USER_KEY);
 }
 
-// --- Helper generik JSON ---
+/**
+ * Bersihkan SEMUA data cache milik user tertentu dari AsyncStorage.
+ * Dipanggil saat logout agar data tidak tampil di akun lain.
+ */
+export async function clearUserCache(userId) {
+  if (!userId) return;
+  const dataKeys = [
+    KEYS.EXERCISES, KEYS.PROFILE, KEYS.PLANS, KEYS.LOGS, KEYS.WEIGHTS,
+    KEYS.GROUPS, KEYS.SETTINGS, KEYS.OFFLINE_QUEUE, KEYS.WEIGHT_QUEUE,
+    KEYS.PROFILE_QUEUE, KEYS.PLAN_QUEUE, KEYS.LAST_SYNC,
+  ];
+  const toRemove = dataKeys.map((k) => userKey(userId, k));
+  await AsyncStorage.multiRemove(toRemove);
+}
+
+// ── Helper generik JSON ───────────────────────────────────────────────────────
 export async function getJSON(key) {
   const s = await AsyncStorage.getItem(key);
   return s ? JSON.parse(s) : null;
@@ -46,41 +79,86 @@ export async function setJSON(key, value) {
   else await AsyncStorage.removeItem(key);
 }
 
-// --- Pengaturan notifikasi pengingat (US-07) ---
-export async function getSettings() {
-  return (await getJSON(KEYS.SETTINGS)) || { reminderEnabled: false, reminderTime: '17:00' };
+// ── Pengaturan notifikasi (per-user) ─────────────────────────────────────────
+export async function getSettings(userId) {
+  const k = userKey(userId, KEYS.SETTINGS);
+  return (await getJSON(k)) || { reminderEnabled: false, reminderTime: '17:00' };
 }
-export async function saveSettings(settings) {
-  await setJSON(KEYS.SETTINGS, settings);
+export async function saveSettings(userId, settings) {
+  const k = userKey(userId, KEYS.SETTINGS);
+  await setJSON(k, settings);
 }
 
-// --- Helper shortcut: baca/tulis status toggle komunitas ---
-export async function getCommunityEnabled() {
-  const s = await getSettings();
+// ── Toggle komunitas (per-user) ───────────────────────────────────────────────
+export async function getCommunityEnabled(userId) {
+  const s = await getSettings(userId);
   return s.communityEnabled !== false;
 }
-export async function setCommunityEnabled(value) {
-  const s = await getSettings();
-  await saveSettings({ ...s, communityEnabled: !!value });
+export async function setCommunityEnabled(userId, value) {
+  const s = await getSettings(userId);
+  await saveSettings(userId, { ...s, communityEnabled: !!value });
 }
 
-// --- Offline Queue: antrian log latihan yang belum tersinkron ---
-export async function getOfflineQueue() {
-  return (await getJSON(KEYS.OFFLINE_QUEUE)) || [];
+// ── Offline Queue: log latihan (per-user) ─────────────────────────────────────
+export async function getOfflineQueue(userId) {
+  return (await getJSON(userKey(userId, KEYS.OFFLINE_QUEUE))) || [];
 }
-export async function addToOfflineQueue(logData) {
-  const queue = await getOfflineQueue();
+export async function addToOfflineQueue(userId, logData) {
+  const queue = await getOfflineQueue(userId);
   queue.push({ ...logData, _queuedAt: new Date().toISOString() });
-  await setJSON(KEYS.OFFLINE_QUEUE, queue);
+  await setJSON(userKey(userId, KEYS.OFFLINE_QUEUE), queue);
 }
-export async function clearOfflineQueue() {
-  await setJSON(KEYS.OFFLINE_QUEUE, []);
+export async function clearOfflineQueue(userId) {
+  await setJSON(userKey(userId, KEYS.OFFLINE_QUEUE), []);
 }
 
-// --- Waktu sinkronisasi terakhir ---
-export async function getLastSync() {
-  return await AsyncStorage.getItem(KEYS.LAST_SYNC);
+// ── Weight Queue (per-user) ───────────────────────────────────────────────────
+export async function getWeightQueue(userId) {
+  return (await getJSON(userKey(userId, KEYS.WEIGHT_QUEUE))) || [];
 }
-export async function setLastSync() {
-  await AsyncStorage.setItem(KEYS.LAST_SYNC, new Date().toISOString());
+export async function addToWeightQueue(userId, data) {
+  const queue = await getWeightQueue(userId);
+  const idx = queue.findIndex((q) => q.tanggal === data.tanggal);
+  if (idx !== -1) {
+    queue[idx] = { ...data, _queuedAt: new Date().toISOString() };
+  } else {
+    queue.push({ ...data, _queuedAt: new Date().toISOString() });
+  }
+  await setJSON(userKey(userId, KEYS.WEIGHT_QUEUE), queue);
+}
+
+// ── Profile Queue (per-user) ──────────────────────────────────────────────────
+export async function getProfileQueue(userId) {
+  return (await getJSON(userKey(userId, KEYS.PROFILE_QUEUE))) || null;
+}
+export async function setProfileQueue(userId, data) {
+  await setJSON(userKey(userId, KEYS.PROFILE_QUEUE), { ...data, _queuedAt: new Date().toISOString() });
+}
+export async function clearProfileQueue(userId) {
+  await setJSON(userKey(userId, KEYS.PROFILE_QUEUE), null);
+}
+
+// ── Plan Queue (per-user) ─────────────────────────────────────────────────────
+export async function getPlanQueue(userId) {
+  return (await getJSON(userKey(userId, KEYS.PLAN_QUEUE))) || [];
+}
+export async function addToPlanQueue(userId, data) {
+  const queue = await getPlanQueue(userId);
+  const idx = queue.findIndex((q) => q._localId === data._localId);
+  if (idx !== -1) {
+    queue[idx] = { ...data, _queuedAt: new Date().toISOString() };
+  } else {
+    queue.push({ ...data, _queuedAt: new Date().toISOString() });
+  }
+  await setJSON(userKey(userId, KEYS.PLAN_QUEUE), queue);
+}
+
+// ── Waktu sinkronisasi terakhir (per-user) ────────────────────────────────────
+export async function getLastSync(userId) {
+  return await AsyncStorage.getItem(userKey(userId, KEYS.LAST_SYNC));
+}
+export async function setLastSync(userId) {
+  const iso = new Date().toISOString();
+  await AsyncStorage.setItem(userKey(userId, KEYS.LAST_SYNC), iso);
+  return iso;
 }

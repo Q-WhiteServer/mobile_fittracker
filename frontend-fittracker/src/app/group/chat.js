@@ -8,7 +8,6 @@ import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, router } from 'expo-router';
 import { useAuth } from '../../context/AuthContext';
 import { api } from '../../api';
-
 const MINT       = '#10B981';
 const MINT_DARK  = '#059669';
 const MINT_LIGHT = '#D1FAE5';
@@ -88,7 +87,7 @@ function buildMockMessages(userId, userName) {
 
 export default function GroupChatScreen() {
   const { id, nama, anggota } = useLocalSearchParams();
-  const { user } = useAuth();
+  const { user, isOnline } = useAuth();
 
   // ── State ─────────────────────────────────────────────────────────────────
   // displayData menyimpan semua item (mock + pesan baru dari API atau lokal)
@@ -163,6 +162,7 @@ export default function GroupChatScreen() {
   async function handleSend() {
     const trimmed = text.trim();
     if (!trimmed || sending) return;
+    if (!isOnline) return; // offline guard — tidak kirim
 
     // Kosongkan input & tutup reply segera (UX responsif)
     setText('');
@@ -171,15 +171,15 @@ export default function GroupChatScreen() {
     setSending(true);
 
     // Tambah bubble optimistik ke state lokal
-    const tempKey  = `local-${Date.now()}`;
-    const tempMsg  = {
-      type:        'msg',
-      key:         tempKey,
-      id_user:     user?.id_user || 'me',
-      nama_lengkap:user?.nama_lengkap || 'Kamu',
-      peran:       'member',
-      pesan:       trimmed,
-      created_at:  new Date().toISOString(),
+    const tempKey = `local-${Date.now()}`;
+    const tempMsg = {
+      type:         'msg',
+      key:          tempKey,
+      id_user:      user?.id_user || 'me',
+      nama_lengkap: user?.nama_lengkap || 'Kamu',
+      peran:        'member',
+      pesan:        trimmed,
+      created_at:   new Date().toISOString(),
       ...(sentReplyTo ? {
         reply_pesan: sentReplyTo.pesan,
         reply_nama:  sentReplyTo.nama_lengkap,
@@ -200,7 +200,7 @@ export default function GroupChatScreen() {
         lastSeenRef.current = msgs[msgs.length - 1].id_message;
       }
     } catch {
-      // Offline — bubble optimistik tetap tampil, pesan tersimpan di state
+      // Gagal kirim — bubble optimistik tetap tampil di state lokal
     } finally {
       setSending(false);
     }
@@ -375,30 +375,39 @@ export default function GroupChatScreen() {
           </View>
         )}
 
+        {/* Banner offline di atas input bar */}
+        {!isOnline && (
+          <View style={s.offlineInputBanner}>
+            <Ionicons name="cloud-offline-outline" size={14} color="#B45309" style={{ marginRight: 6 }} />
+            <Text style={s.offlineInputTxt}>Offline — pesan tidak bisa dikirim saat ini</Text>
+          </View>
+        )}
+
         {/* Input bar */}
         <View style={s.inputBar}>
           <Pressable style={s.addBtn}>
             <Ionicons name="add" size={22} color={GRAY} />
           </Pressable>
-          <View style={s.inputWrap}>
+          <View style={[s.inputWrap, !isOnline && { backgroundColor: '#F3F4F6' }]}>
             <Ionicons name="happy-outline" size={20} color={GRAY} style={{ marginRight: 6 }} />
             <TextInput
               ref={inputRef}
               style={s.textInput}
               value={text}
               onChangeText={setText}
-              placeholder="Kirim pesan..."
+              placeholder={isOnline ? 'Kirim pesan...' : 'Offline — tidak bisa mengirim'}
               placeholderTextColor={TEXT_MUTED}
               multiline
               returnKeyType="send"
               blurOnSubmit={false}
               onSubmitEditing={handleSend}
+              editable={isOnline}
             />
           </View>
           <Pressable
-            style={[s.sendBtn, (!hasText || sending) && s.sendBtnMuted]}
-            onPress={hasText ? handleSend : undefined}
-            disabled={sending}
+            style={[s.sendBtn, (!hasText || sending || !isOnline) && s.sendBtnMuted]}
+            onPress={hasText && isOnline ? handleSend : undefined}
+            disabled={sending || !isOnline}
           >
             {sending ? (
               <ActivityIndicator size={16} color="#FFF" />
@@ -504,6 +513,14 @@ const s = StyleSheet.create({
   replyPreview:     { flexDirection: 'row', alignItems: 'center', backgroundColor: MINT_LIGHT, paddingHorizontal: 14, paddingVertical: 10, borderTopWidth: 1, borderTopColor: BORDER },
   replyPreviewName: { fontSize: 12, fontWeight: '700', color: MINT },
   replyPreviewText: { fontSize: 12, color: GRAY },
+
+  offlineInputBanner: {
+    flexDirection: 'row', alignItems: 'center',
+    backgroundColor: '#FEF3C7',
+    paddingHorizontal: 14, paddingVertical: 8,
+    borderTopWidth: 1, borderTopColor: '#FDE68A',
+  },
+  offlineInputTxt: { fontSize: 12, color: '#B45309' },
 
   inputBar: {
     flexDirection: 'row', alignItems: 'flex-end',

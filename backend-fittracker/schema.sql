@@ -13,11 +13,11 @@
 --   - groups           -> US-09 (komunitas/workout group)
 --   - group_members    -> US-09 (anggota grup)
 
-CREATE DATABASE IF NOT EXISTS fittracker_db
+CREATE DATABASE IF NOT EXISTS db_fittracker
   CHARACTER SET utf8mb4
   COLLATE utf8mb4_unicode_ci;
 
-USE fittracker_db;
+USE db_fittracker;
 
 -- PERHATIAN: re-import file ini akan menghapus data yang ada.
 -- DROP TABLE ditujukan agar skema selalu sinkron (mencegah tabel lama

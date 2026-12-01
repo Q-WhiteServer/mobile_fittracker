@@ -6,6 +6,7 @@ import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createPlan } from '../../localStore';
 import { getCachedExercises } from '../../localStore';
+import { useAuth } from '../../context/AuthContext';
 import { Field, Card, Button, EmptyState, Chip } from '../../components/ui';
 import { colors } from '../../theme';
 
@@ -50,6 +51,8 @@ function today() {
 }
 
 export default function PlanCreateScreen() {
+  const { user } = useAuth();
+  const userId = user?.id_user;
   const [namaPlan, setNamaPlan] = useState('Full Body Favorit');
   const [tanggal, setTanggal] = useState(today());
   const [jam, setJam] = useState('18.00');
@@ -62,7 +65,7 @@ export default function PlanCreateScreen() {
   useFocusEffect(
     useCallback(() => {
       // Muat katalog gerakan
-      (async () => setExercises(await getCachedExercises()))();
+      (async () => setExercises(await getCachedExercises(userId)))();
 
       // Cek apakah ada hasil edit dari halaman edit-exercise
       (async () => {
@@ -128,7 +131,7 @@ export default function PlanCreateScreen() {
     setSaving(true);
     let berhasil = false;
     try {
-      await createPlan({
+      await createPlan(userId, {
         nama_plan: namaPlan.trim(),
         tanggal,
         jam,

@@ -7,6 +7,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import { api } from '../../api';
+import { useAuth } from '../../context/AuthContext';
 
 const MINT = '#10B981';
 const MINT_LIGHT = '#D1FAE5';
@@ -20,11 +21,12 @@ const TEXT_MUTED = '#6B7280';
 const KATEGORI = ['Kekuatan', 'Lari', 'Yoga', 'Bersepeda', 'Umum'];
 
 export default function GroupCreateScreen() {
-  const [nama, setNama] = useState('');
-  const [deskripsi, setDeskripsi] = useState('');
+  const { isOnline } = useAuth();
+  const [nama,     setNama]     = useState('');
+  const [deskripsi,setDeskripsi]= useState('');
   const [kategori, setKategori] = useState('Kekuatan');
-  const [privasi, setPrivasi] = useState('publik');
-  const [saving, setSaving] = useState(false);
+  const [privasi,  setPrivasi]  = useState('publik');
+  const [saving,   setSaving]   = useState(false);
 
   async function handleSubmit() {
     if (!nama.trim()) {
@@ -33,6 +35,14 @@ export default function GroupCreateScreen() {
     }
     if (nama.length > 40) {
       Alert.alert('Peringatan', 'Nama grup maksimal 40 karakter.');
+      return;
+    }
+    if (!isOnline) {
+      Alert.alert(
+        'Tidak Ada Koneksi',
+        'Membuat grup memerlukan koneksi ke server. Pastikan backend sedang berjalan.',
+        [{ text: 'OK' }]
+      );
       return;
     }
     setSaving(true);
@@ -177,8 +187,10 @@ export default function GroupCreateScreen() {
 
         {/* Footer */}
         <View style={s.footer}>
-          <Ionicons name="wifi" size={14} color={MINT} />
-          <Text style={s.footerText}>Online • Grup langsung tersedia setelah dibuat</Text>
+          <Ionicons name={isOnline ? 'wifi' : 'cloud-offline-outline'} size={14} color={isOnline ? MINT : '#B45309'} />
+          <Text style={[s.footerText, !isOnline && { color: '#B45309' }]}>
+            {isOnline ? 'Online • Grup langsung tersedia setelah dibuat' : 'Offline — Hubungkan ke server untuk membuat grup'}
+          </Text>
         </View>
       </ScrollView>
     </SafeAreaView>

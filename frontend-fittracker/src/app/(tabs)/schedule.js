@@ -3,6 +3,7 @@ import { View, Text, Pressable, StyleSheet } from 'react-native';
 import { useFocusEffect, router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { getPlans, refreshPlansFromBackend } from '../../localStore';
+import { useAuth } from '../../context/AuthContext';
 import { Screen, Card, Button, EmptyState } from '../../components/ui';
 import { colors, typography } from '../../theme';
 
@@ -18,15 +19,17 @@ function namaHari(tanggal) {
 }
 
 export default function ScheduleScreen() {
+  const { user } = useAuth();
+  const userId = user?.id_user;
   const [plans, setPlans] = useState([]);
 
   useFocusEffect(
     useCallback(() => {
       (async () => {
-        const fresh = await refreshPlansFromBackend();
-        setPlans(fresh ?? await getPlans());
+        const fresh = await refreshPlansFromBackend(userId);
+        setPlans(fresh ?? await getPlans(userId));
       })();
-    }, [])
+    }, [userId])
   );
 
   return (

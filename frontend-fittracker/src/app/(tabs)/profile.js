@@ -85,15 +85,27 @@ function nearestPlan(plans = []) {
 
 /** Buat label tampilan dari plan, mis. "Senin, 20 Nov • 18.00" */
 function buildScheduleLabel(plan, timeStr) {
-  if (!plan) return null;
+  if (!plan?.tanggal) return null;
   try {
-    const [y, mo, d] = plan.tanggal.split('-').map(Number);
-    const date = new Date(y, mo - 1, d);
+    // MySQL bisa kembalikan "2026-11-20", "2026-11-20T00:00:00.000Z", dll.
+    // Ambil hanya 10 karakter pertama (YYYY-MM-DD) lalu parse manual
+    // agar tidak terpengaruh timezone JS yang bisa geser tanggal.
+    const dateStr = String(plan.tanggal).slice(0, 10);
+    const parts = dateStr.split('-').map(Number);
+    if (parts.length !== 3 || parts.some((n) => isNaN(n))) return null;
+    const [y, mo, d] = parts;
+    if (y < 2000 || mo < 1 || mo > 12 || d < 1 || d > 31) return null;
+
+    const date = new Date(y, mo - 1, d); // konstruktor lokal — tidak ada offset timezone
     const HARI = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'];
     const BLN  = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
     const dayLabel = `${HARI[date.getDay()]}, ${d} ${BLN[mo - 1]}`;
-    const [hh, mm] = (timeStr || '').split(':');
-    const timeLabel = hh && mm ? ` • ${hh}.${mm}` : '';
+
+    // timeStr opsional — tampilkan jam hanya jika ada
+    const timeParts = (timeStr || '').split(':');
+    const timeLabel = (timeParts.length === 2 && timeParts[0] && timeParts[1])
+      ? ` • ${timeParts[0].padStart(2, '0')}.${timeParts[1].padStart(2, '0')}`
+      : '';
     return `${dayLabel}${timeLabel}`;
   } catch { return null; }
 }
@@ -124,9 +136,10 @@ const TUJUAN = [
 
 // ═══════════════════════════════════════════════════════════════════════════════
 export default function ProfileScreen() {
-  const { user, logout, lastSync, isOnline, triggerSync } = useAuth();
-  const onlineSafe    = isOnline    !== undefined ? isOnline    : true;
-  const triggerSyncFn = triggerSync !== undefined ? triggerSync : () => {};
+  const { user, logout, lastSync, isOnline, triggerSync, isSyncing, pendingCount, refreshPendingCount } = useAuth();
+  const userId      = user?.id_user;
+  const onlineSafe  = !!isOnline;
+  const triggerSyncFn = triggerSync || (() => {});
 
   // ── State profil fisik ────────────────────────────────────────────────────
   const [profile, setProfile] = useState({
@@ -153,8 +166,11 @@ export default function ProfileScreen() {
   useFocusEffect(
     useCallback(() => {
       (async () => {
+        // 0. Refresh pending count
+        if (refreshPendingCount) await refreshPendingCount();
+
         // 1. Profil fisik — coba backend dulu, fallback lokal
-        let p = await getProfile();
+        let p = await getProfile(userId);
         if (!p) {
           try {
             const r = await api.getProfile();
@@ -173,18 +189,18 @@ export default function ProfileScreen() {
           });
         }
 
-        // 2. Settings notifikasi — HANYA dari AsyncStorage (tidak ke backend)
-        const sett = await getSettingsLocal();
+        // 2. Settings notifikasi — dari AsyncStorage per-user
+        const sett = await getSettingsLocal(userId);
         setReminderEnabled(sett.reminderEnabled ?? false);
         setReminderTime(sett.reminderTime || '17:00');
         setTimeInput(sett.reminderTime || '17:00');
-        setCommunityEnabled(sett.communityEnabled !== false); // default true
+        setCommunityEnabled(sett.communityEnabled !== false);
         setScheduleLabel(sett.nextScheduleLabel || null);
 
         // 3. Jadwal plan untuk modal
         try {
-          const fresh = await refreshPlansFromBackend();
-          const list  = fresh ?? await getPlans();
+          const fresh = await refreshPlansFromBackend(userId);
+          const list  = fresh ?? await getPlans(userId);
           setPlans(list || []);
           if (!sett.nextScheduleLabel) {
             const nearest = nearestPlan(list || []);
@@ -195,19 +211,19 @@ export default function ProfileScreen() {
           }
         } catch {}
       })();
-    }, [])
+    }, [userId])
   );
 
-  // ── Simpan settings ke AsyncStorage saja (tidak ke backend) ─────────────
+  // ── Simpan settings ke AsyncStorage per-user ─────────────────────────────
   async function persistSettings(patch) {
-    const current = await getSettingsLocal();
+    const current = await getSettingsLocal(userId);
     const next = {
       reminderEnabled:   patch.reminder_enabled    ?? (current.reminderEnabled   ?? false),
       reminderTime:      patch.reminder_time        ?? (current.reminderTime      || '17:00'),
       communityEnabled:  patch.community_enabled    ?? (current.communityEnabled  !== false),
       nextScheduleLabel: patch.next_schedule_label  ?? (current.nextScheduleLabel || null),
     };
-    await saveSettingsLocal(next);
+    await saveSettingsLocal(userId, next);
   }
 
   // ── Toggle pengingat latihan ───────────────────────────────────────────────
@@ -304,11 +320,24 @@ export default function ProfileScreen() {
       catatan_kesehatan: profile.catatan_kesehatan || null,
     };
     try {
-      await saveProfile(data);
+      await saveProfile(userId, data);
       setShowEditModal(false);
+      // Refresh pending count — data baru mungkin masuk antrian
+      if (refreshPendingCount) await refreshPendingCount();
       Alert.alert('Berhasil', 'Data fisik berhasil diperbarui.');
-    } catch {
-      Alert.alert('Gagal', 'Tidak dapat menyimpan data fisik.');
+    } catch (err) {
+      if (err?.isNetwork) {
+        // Offline: data sudah tersimpan lokal dan masuk antrian
+        setShowEditModal(false);
+        if (refreshPendingCount) await refreshPendingCount();
+        Alert.alert(
+          'Tersimpan Lokal ⚠️',
+          'Server tidak terhubung. Data fisik tersimpan di HP dan akan dikirim ke database saat koneksi kembali.',
+          [{ text: 'OK' }]
+        );
+      } else {
+        Alert.alert('Gagal Menyimpan', err?.message || 'Tidak dapat menyimpan data fisik.');
+      }
     } finally {
       setSaving(false);
     }
@@ -357,30 +386,84 @@ export default function ProfileScreen() {
           </View>
         </View>
 
-        {/* Cloud Sync Banner */}
-        <Pressable
-          style={[s.syncBanner, !onlineSafe && { backgroundColor: '#FEF3C7', borderColor: '#FDE68A' }]}
-          onPress={triggerSyncFn}
-        >
-          <View style={s.syncIconWrap}>
-            <Ionicons
-              name={onlineSafe ? 'cloud-done-outline' : 'cloud-offline-outline'}
-              size={18}
-              color={onlineSafe ? MINT : '#D97706'}
-            />
-          </View>
-          <View style={{ flex: 1, marginLeft: 10 }}>
-            <Text style={[s.syncTitle, !onlineSafe && { color: '#B45309' }]}>
-              {onlineSafe ? 'Cloud tersinkronisasi' : 'Offline — data tersimpan lokal'}
-            </Text>
-            <Text style={[s.syncSub, !onlineSafe && { color: '#D97706' }]}>
-              {onlineSafe
-                ? `Terakhir: ${fmtSyncLabel(lastSync)}`
-                : 'Ketuk untuk sinkronisasi saat koneksi kembali'}
-            </Text>
-          </View>
-          <Ionicons name="refresh-outline" size={16} color={onlineSafe ? MINT : '#D97706'} />
-        </Pressable>
+        {/* Cloud Sync Banner — 4 status dinamis */}
+        {(() => {
+          // Tentukan status berdasarkan kondisi nyata
+          let bannerBg    = MINT_LL;
+          let bannerBorder= MINT_L;
+          let iconName    = 'cloud-done-outline';
+          let iconColor   = MINT;
+          let titleColor  = MINT_D;
+          let subColor    = MINT;
+          let titleText   = 'Cloud tersinkronisasi';
+          let subText     = `Terakhir: ${fmtSyncLabel(lastSync)}`;
+
+          if (isSyncing) {
+            // Status 3 — Sedang menyinkronkan
+            bannerBg     = '#EFF6FF';
+            bannerBorder = '#BFDBFE';
+            iconName     = 'sync-outline';
+            iconColor    = '#3B82F6';
+            titleColor   = '#1D4ED8';
+            subColor     = '#3B82F6';
+            titleText    = 'Menyinkronkan data...';
+            subText      = 'Menghubungkan ke server lokal...';
+          } else if (!onlineSafe) {
+            // Status 4 — Offline
+            bannerBg     = '#F3F4F6';
+            bannerBorder = '#D1D5DB';
+            iconName     = 'cloud-offline-outline';
+            iconColor    = '#6B7280';
+            titleColor   = '#374151';
+            subColor     = '#6B7280';
+            titleText    = 'Mode Offline (Penyimpanan Lokal)';
+            subText      = 'Server tidak terhubung • Perubahan disimpan di HP';
+          } else if (pendingCount > 0) {
+            // Status 2 — Ada pending
+            bannerBg     = '#FFFBEB';
+            bannerBorder = '#FDE68A';
+            iconName     = 'cloud-upload-outline';
+            iconColor    = '#D97706';
+            titleColor   = '#B45309';
+            subColor     = '#D97706';
+            titleText    = `Menunggu sinkronisasi (${pendingCount} perubahan)`;
+            subText      = 'Ketuk untuk kirim ke database sekarang';
+          }
+          // Status 1 — Online & synced: nilai default di atas
+
+          return (
+            <Pressable
+              style={[s.syncBanner, { backgroundColor: bannerBg, borderColor: bannerBorder }]}
+              onPress={async () => {
+                if (isSyncing) return;
+                const result = await triggerSyncFn();
+                if (result === false && !onlineSafe) {
+                  Alert.alert(
+                    'Server Belum Aktif',
+                    'Pastikan backend (node server.js) sudah berjalan dan HP terhubung ke jaringan yang sama.',
+                    [{ text: 'OK' }]
+                  );
+                }
+              }}
+              accessibilityLabel="Ketuk untuk sinkronisasi ulang"
+            >
+              <View style={s.syncIconWrap}>
+                {isSyncing ? (
+                  <ActivityIndicator size={18} color={iconColor} />
+                ) : (
+                  <Ionicons name={iconName} size={18} color={iconColor} />
+                )}
+              </View>
+              <View style={{ flex: 1, marginLeft: 10 }}>
+                <Text style={[s.syncTitle, { color: titleColor }]}>{titleText}</Text>
+                <Text style={[s.syncSub, { color: subColor }]}>{subText}</Text>
+              </View>
+              {!isSyncing && (
+                <Ionicons name="refresh-outline" size={16} color={iconColor} />
+              )}
+            </Pressable>
+          );
+        })()}
         <Text style={s.syncNote}>
           Jadwal dan log tetap bisa diakses offline. Perubahan akan disinkronkan saat online.
         </Text>

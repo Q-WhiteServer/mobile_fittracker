@@ -82,9 +82,10 @@ export default function HomeScreen() {
 
   useFocusEffect(useCallback(() => {
     // Load lokal dulu (instan), lalu coba server di background
+    const uid = user?.id_user;
     (async () => {
       try {
-        const local = await getStatsLocal();
+        const local = await getStatsLocal(uid);
         if (local) setStats(local);
       } catch { /* abaikan */ }
     })();
@@ -96,7 +97,7 @@ export default function HomeScreen() {
         if (res?.stats) setStats(res.stats);
       } catch { /* server mati — tetap pakai data lokal */ }
     })();
-  }, []));
+  }, [user?.id_user]));
 
   const namaDepan = user?.nama_lengkap?.split(' ')[0] || 'Kamu';
   const ini       = initials(user?.nama_lengkap);

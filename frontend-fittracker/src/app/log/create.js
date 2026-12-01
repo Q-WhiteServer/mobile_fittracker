@@ -3,6 +3,7 @@ import { View, Text, Pressable, Share, Modal, Alert, StyleSheet, ScrollView } fr
 import { useLocalSearchParams, useFocusEffect, router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { createLog, getCachedExercises } from '../../localStore';
+import { useAuth } from '../../context/AuthContext';
 import { Field, Card, Button, SectionHeader, EmptyState } from '../../components/ui';
 import { colors, typography } from '../../theme';
 
@@ -12,7 +13,8 @@ function today() {
 
 export default function LogCreateScreen() {
   const params = useLocalSearchParams();
-  const prefilled = !!(params.nama_gerakan);
+  const { user } = useAuth();
+  const userId = user?.id_user;
 
   const [namaGerakan, setNamaGerakan] = useState(params.nama_gerakan || '');
   const [idExercise, setIdExercise] = useState(params.id_exercise || null);
@@ -31,8 +33,8 @@ export default function LogCreateScreen() {
 
   useFocusEffect(
     useCallback(() => {
-      (async () => setExercises(await getCachedExercises()))();
-    }, [])
+      (async () => setExercises(await getCachedExercises(userId)))();
+    }, [userId])
   );
 
   function pickExercise(ex) {
@@ -50,7 +52,7 @@ export default function LogCreateScreen() {
     }
     setSaving(true);
     try {
-      const log = await createLog({
+      const log = await createLog(userId, {
         id_exercise: idExercise,
         nama_gerakan: namaGerakan,
         kategori,

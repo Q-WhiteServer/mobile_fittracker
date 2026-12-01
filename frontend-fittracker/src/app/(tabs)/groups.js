@@ -6,42 +6,15 @@ import { api } from '../../api';
 import { cacheGroups, getCachedGroups } from '../../localStore';
 import { getCommunityEnabled } from '../../storage';
 import { sendCommunityNotification } from '../../notifications';
-import { Card, Button, Field, Badge, EmptyState, Loading } from '../../components/ui';
+import { Button, Field, Loading } from '../../components/ui';
 import { colors, typography } from '../../theme';
-
-const MOCK_AKTIVITAS = [
-  {
-    id: '1',
-    nama: 'Faiq Ahmad',
-    waktu: '30 menit lalu',
-    isi: 'Menyelesaikan lari 5 km bersama Tambak sumur Runners. Pagi yang produktif!',
-    inisial: 'FA',
-    suka: 12,
-    komentar: 3,
-  },
-  {
-    id: '2',
-    nama: 'Era Zhafran',
-    waktu: '1 jam lalu',
-    isi: 'Siapa yang ikut latihan kekuatan sore ini? Sampai ketemu pukul 18.00!',
-    inisial: 'RN',
-    suka: 8,
-    komentar: 5,
-  },
-  {
-    id: '3',
-    nama: 'Valentina Mesy - Kamu',
-    waktu: 'Kemarin',
-    isi: 'Latihan Lengan & Dada selesai. 24 menit lebih dekat ke tujuanku.',
-    inisial: 'VM',
-    suka: 6,
-    komentar: 1,
-  },
-];
+import { useAuth } from '../../context/AuthContext';
 
 export default function GroupsScreen() {
+  const { isOnline, user } = useAuth();
+  const userId = user?.id_user;
   const [groups,  setGroups]  = useState([]);
-  const [loading, setLoading] = useState(false); // mulai false — langsung tampil
+  const [loading, setLoading] = useState(true);
   const [offline, setOffline] = useState(false);
   const [showCreate, setShowCreate] = useState(false);
   const [nama,      setNama]      = useState('');
@@ -50,48 +23,51 @@ export default function GroupsScreen() {
   const [newActivityCount, setNewActivityCount] = useState(0);
   const [communityOn,      setCommunityOn]      = useState(true);
 
+  // Hanya tampilkan grup yang sudah diikuti user (sudah_gabung = true)
+  const myGroups = groups.filter((g) => g.sudah_gabung);
+
   const load = useCallback(async () => {
-    // Muat cache lokal dulu (instan, tidak ada spinner)
+    setLoading(true);
+    // 1. Muat cache lokal per-user dulu (instan)
     try {
-      const cached = await getCachedGroups();
-      if (cached.length > 0) setGroups(cached);
-    } catch { /* abaikan */ }
+      const cached = await getCachedGroups(userId);
+      if (cached.length > 0) { setGroups(cached); setLoading(false); }
+    } catch {}
 
-    // Lalu coba server dengan timeout 6 detik
+    // 2. Baca toggle komunitas
+    let enabled = true;
+    try { enabled = await getCommunityEnabled(userId); setCommunityOn(enabled); } catch {}
+
+    // 3. Ambil dari server (timeout 6 detik)
     try {
-      let enabled = true;
-      try { enabled = await getCommunityEnabled(); setCommunityOn(enabled); } catch {}
-
-      const timeout = new Promise((_, r) => setTimeout(() => r(), 6000));
+      const timeout = new Promise((_, r) => setTimeout(() => r(new Error('timeout')), 6000));
       const res = await Promise.race([api.getGroups(), timeout]);
       const fresh = res.groups || [];
 
-      // Hitung grup baru
+      // Hitung grup baru dibanding cache
       try {
-        const cached = await getCachedGroups();
+        const cached = await getCachedGroups(userId);
         const cachedIds = new Set(cached.map((g) => g.id_group));
         const newCount = fresh.filter((g) => !cachedIds.has(g.id_group)).length;
         if (newCount > 0) {
           setNewActivityCount(newCount);
-          if (enabled) {
-            sendCommunityNotification('new_activity', `${newCount} grup baru`).catch(() => {});
-          }
+          if (enabled) sendCommunityNotification('new_activity', `${newCount} grup baru`).catch(() => {});
         }
       } catch {}
 
       setGroups(fresh);
-      await cacheGroups(fresh);
+      await cacheGroups(userId, fresh);
       setOffline(false);
     } catch {
       setOffline(true);
-      // Sudah di-set dari cache di atas, tidak perlu set ulang
+    } finally {
+      setLoading(false);
     }
   }, []);
 
   useFocusEffect(
     useCallback(() => {
       load();
-      // Reset badge saat user membuka tab ini
       setNewActivityCount(0);
     }, [load])
   );
@@ -99,6 +75,10 @@ export default function GroupsScreen() {
   async function handleCreate() {
     if (!nama.trim()) {
       Alert.alert('Peringatan', 'Nama grup wajib diisi.');
+      return;
+    }
+    if (offline) {
+      Alert.alert('Offline', 'Membuat grup memerlukan koneksi ke server.');
       return;
     }
     setSaving(true);
@@ -109,10 +89,7 @@ export default function GroupsScreen() {
       setDeskripsi('');
       setShowCreate(false);
       await load();
-      // Notifikasi komunitas jika toggle aktif
-      if (communityOn) {
-        await sendCommunityNotification('create', groupName);
-      }
+      if (communityOn) sendCommunityNotification('create', groupName).catch(() => {});
     } catch (e) {
       Alert.alert('Gagal', e.message);
     } finally {
@@ -128,7 +105,6 @@ export default function GroupsScreen() {
           <Text style={styles.mainTitle}>Komunitas</Text>
           <Text style={styles.subtitle}>Lebih semangat saat bergerak bersama.</Text>
         </View>
-        {/* Lonceng dengan badge aktivitas baru */}
         <Pressable style={styles.bellButton}>
           <Ionicons name="notifications-outline" size={20} color={communityOn ? colors.primary : '#9CA3AF'} />
           {communityOn && newActivityCount > 0 && (
@@ -139,7 +115,7 @@ export default function GroupsScreen() {
         </Pressable>
       </View>
 
-      {/* Banner jika notifikasi komunitas dinonaktifkan */}
+      {/* Banner notifikasi komunitas dinonaktifkan */}
       {!communityOn && (
         <View style={styles.notifOffBanner}>
           <Ionicons name="notifications-off-outline" size={15} color="#B45309" style={{ marginRight: 6 }} />
@@ -149,60 +125,64 @@ export default function GroupsScreen() {
         </View>
       )}
 
+      {/* Banner offline */}
+      {offline && (
+        <View style={styles.offlineBanner}>
+          <Ionicons name="cloud-offline-outline" size={15} color="#B45309" style={{ marginRight: 6 }} />
+          <Text style={styles.offlineBannerTxt}>
+            Offline — Fitur komunitas memerlukan koneksi server.
+          </Text>
+        </View>
+      )}
+
       {/* Status Koneksi */}
       <View style={styles.statusRow}>
-        <Ionicons name="wifi" size={14} color="#059669" />
-        <Text style={styles.statusText}>{offline ? 'Mode offline — data komunitas memerlukan koneksi.' : 'Online • Terhubung ke komunitas'}</Text>
+        <Ionicons name={offline ? 'wifi-outline' : 'wifi'} size={14} color={offline ? '#9CA3AF' : '#059669'} />
+        <Text style={[styles.statusText, offline && { color: '#9CA3AF' }]}>
+          {offline ? 'Mode offline — data komunitas memerlukan koneksi.' : 'Online • Terhubung ke komunitas'}
+        </Text>
       </View>
 
-      {/* Tombol Aksi Utama (Cari Grup & Buat Grup) */}
+      {/* Tombol Aksi Utama */}
       <View style={styles.actionButtonRow}>
-        <Pressable style={styles.primaryActionBtn} onPress={() => router.push('/group/search')}>
+        <Pressable
+          style={[styles.primaryActionBtn, offline && { opacity: 0.5 }]}
+          onPress={() => { if (!offline) router.push('/group/search'); }}
+          disabled={offline}
+        >
           <Ionicons name="search-outline" size={18} color="#FFFFFF" style={{ marginRight: 6 }} />
           <Text style={styles.primaryActionText}>Cari Grup</Text>
         </Pressable>
-        <Pressable style={styles.secondaryActionBtn} onPress={() => router.push('/group/create')}>
-          <Ionicons name="add" size={18} color={colors.primary} style={{ marginRight: 6 }} />
-          <Text style={styles.secondaryActionText}>Buat Grup</Text>
+        <Pressable
+          style={[styles.secondaryActionBtn, offline && { opacity: 0.5, borderColor: '#9CA3AF' }]}
+          onPress={() => { if (!offline) router.push('/group/create'); }}
+          disabled={offline}
+        >
+          <Ionicons name="add" size={18} color={offline ? '#9CA3AF' : colors.primary} style={{ marginRight: 6 }} />
+          <Text style={[styles.secondaryActionText, offline && { color: '#9CA3AF' }]}>Buat Grup</Text>
         </Pressable>
       </View>
 
-      {/* ── Grup yang kamu ikuti ── */}
+      {/* ── Grup yang diikuti ── */}
       <View style={styles.sectionHeaderRow}>
         <Text style={styles.sectionTitle}>Grup yang kamu ikuti</Text>
-        <Text style={styles.groupCountText}>{groups.length || 2} grup</Text>
+        <Text style={styles.groupCountText}>{myGroups.length} grup</Text>
       </View>
 
       {loading ? (
         <Loading label="Memuat komunitas..." />
-      ) : groups.length === 0 ? (
-        <>
-          <Pressable style={styles.groupCard} onPress={() => router.push('/group/1')}>
-            <View style={styles.groupAvatar}>
-              <Text style={styles.groupAvatarText}>TS</Text>
-            </View>
-            <View style={{ flex: 1, marginLeft: 12 }}>
-              <Text style={styles.groupName}>Tambak Sumur Runners</Text>
-              <Text style={styles.groupMeta}>Lari • 128 anggota</Text>
-              <Text style={styles.groupSubMeta}>2 aktivitas baru hari ini</Text>
-            </View>
-            <Ionicons name="chevron-forward" size={18} color="#9CA3AF" />
-          </Pressable>
-
-          <Pressable style={styles.groupCard} onPress={() => router.push('/group/2')}>
-            <View style={[styles.groupAvatar, { backgroundColor: '#E0F2FE' }]}>
-              <Text style={[styles.groupAvatarText, { color: '#0369A1' }]}>KR</Text>
-            </View>
-            <View style={{ flex: 1, marginLeft: 12 }}>
-              <Text style={styles.groupName}>Kuat di Rumah</Text>
-              <Text style={styles.groupMeta}>Kekuatan • 86 anggota</Text>
-              <Text style={[styles.groupSubMeta, { color: colors.primary }]}>Tantangan mingguan sedang berjalan</Text>
-            </View>
-            <Ionicons name="chevron-forward" size={18} color="#9CA3AF" />
-          </Pressable>
-        </>
+      ) : myGroups.length === 0 ? (
+        <View style={styles.emptyGroupWrap}>
+          <Ionicons name="people-outline" size={36} color="#D1FAE5" />
+          <Text style={styles.emptyGroupTitle}>Belum bergabung grup</Text>
+          <Text style={styles.emptyGroupSub}>
+            {offline
+              ? 'Hubungkan ke server untuk menemukan grup.'
+              : 'Cari dan bergabung ke grup komunitas olahraga.'}
+          </Text>
+        </View>
       ) : (
-        groups.map((g) => (
+        myGroups.map((g) => (
           <Pressable key={g.id_group} onPress={() => router.push(`/group/${g.id_group}`)}>
             <View style={styles.groupCard}>
               <View style={styles.groupAvatar}>
@@ -210,8 +190,10 @@ export default function GroupsScreen() {
               </View>
               <View style={{ flex: 1, marginLeft: 12 }}>
                 <Text style={styles.groupName}>{String(g.nama_group || '')}</Text>
-                <Text style={styles.groupMeta}>{String(g.jumlah_anggota ?? 0)} anggota</Text>
-                {!!g.sudah_gabung && <Text style={[styles.groupSubMeta, { color: colors.primary }]}>Bergabung</Text>}
+                <Text style={styles.groupMeta}>
+                  {g.kategori || 'Umum'} • {String(g.jumlah_anggota ?? 0)} anggota
+                </Text>
+                <Text style={[styles.groupSubMeta, { color: colors.primary }]}>Bergabung</Text>
               </View>
               <Ionicons name="chevron-forward" size={18} color="#9CA3AF" />
             </View>
@@ -219,52 +201,50 @@ export default function GroupsScreen() {
         ))
       )}
 
-      {/* ── Banner Tantangan ── */}
-      <View style={styles.challengeCard}>
+      {/* ── Semua Grup Publik (jika online dan ada yang belum diikuti) ── */}
+      {!offline && !loading && groups.filter((g) => !g.sudah_gabung).length > 0 && (
+        <>
+          <View style={[styles.sectionHeaderRow, { marginTop: 16 }]}>
+            <Text style={styles.sectionTitle}>Rekomendasi grup</Text>
+            <Pressable onPress={() => router.push('/group/search')}>
+              <Text style={styles.linkSemua}>Lihat semua</Text>
+            </Pressable>
+          </View>
+          {groups.filter((g) => !g.sudah_gabung).slice(0, 3).map((g) => (
+            <Pressable key={g.id_group} onPress={() => router.push(`/group/${g.id_group}`)}>
+              <View style={styles.groupCard}>
+                <View style={[styles.groupAvatar, { backgroundColor: '#E0F2FE' }]}>
+                  <Text style={[styles.groupAvatarText, { color: '#0369A1' }]}>
+                    {(g.nama_group || 'G').substring(0, 2).toUpperCase()}
+                  </Text>
+                </View>
+                <View style={{ flex: 1, marginLeft: 12 }}>
+                  <Text style={styles.groupName}>{String(g.nama_group || '')}</Text>
+                  <Text style={styles.groupMeta}>
+                    {g.kategori || 'Umum'} • {String(g.jumlah_anggota ?? 0)} anggota
+                  </Text>
+                </View>
+                <View style={styles.joinPill}>
+                  <Text style={styles.joinPillTxt}>Gabung</Text>
+                </View>
+              </View>
+            </Pressable>
+          ))}
+        </>
+      )}
+
+      {/* ── Banner Tantangan (dekoratif) ── */}
+      <View style={[styles.challengeCard, { marginTop: 16 }]}>
         <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 4 }}>
           <Ionicons name="trophy-outline" size={18} color={colors.primary} style={{ marginRight: 6 }} />
-          <Text style={styles.challengeTitle}>Tantangan Kuat di Rumah</Text>
+          <Text style={styles.challengeTitle}>Tantangan Komunitas</Text>
         </View>
-        <View style={styles.challengeMetaRow}>
-          <Text style={styles.challengeSub}>50 sesi bersama</Text>
-          <Text style={styles.challengeSub}>•</Text>
-          <Text style={styles.challengeSub}>12–18 Oktober</Text>
-        </View>
-        <View style={styles.progressBarBg}>
-          <View style={styles.progressBarFill} />
-        </View>
-        <Text style={styles.progressText}>32 / 50 sesi selesai</Text>
+        <Text style={styles.challengeSub}>
+          Bergabung ke grup dan mulai tantangan latihan bersama anggota lain!
+        </Text>
       </View>
 
-      {/* ── Aktivitas Terbaru ── */}
-      <View style={[styles.sectionHeaderRow, { marginTop: 10 }]}>
-        <Text style={styles.sectionTitle}>Aktivitas terbaru</Text>
-        <Pressable>
-          <Text style={styles.linkSemua}>Semua</Text>
-        </Pressable>
-      </View>
-
-      {MOCK_AKTIVITAS.map((item) => (
-        <View key={item.id} style={styles.activityCard}>
-          <View style={styles.activityHeaderRow}>
-            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-              <View style={styles.activityAvatar}>
-                <Text style={styles.activityAvatarText}>{item.inisial}</Text>
-              </View>
-              <Text style={styles.activityName}>{item.nama}</Text>
-            </View>
-            <Text style={styles.activityTime}>{item.waktu}</Text>
-          </View>
-          <Text style={styles.activityContent}>{item.isi}</Text>
-          <View style={styles.activityFooterRow}>
-            <Ionicons name="heart-outline" size={14} color="#059669" style={{ marginRight: 4 }} />
-            <Text style={styles.activityActionText}>{item.suka} suka</Text>
-            <Text style={[styles.activityActionText, { marginLeft: 12 }]}>💬 {item.komentar} komentar</Text>
-          </View>
-        </View>
-      ))}
-
-      {/* ── Modal Buat Grup ── */}
+      {/* ── Modal Buat Grup (quick create) ── */}
       <Modal visible={showCreate} animationType="slide" transparent>
         <View style={styles.modalOverlay}>
           <View style={styles.modalCard}>
@@ -361,7 +341,22 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     marginBottom: 24,
   },
-  primaryActionBtn: {
+  offlineBanner: {
+    flexDirection: 'row', alignItems: 'center',
+    backgroundColor: '#FEF3C7', borderRadius: 10,
+    paddingHorizontal: 12, paddingVertical: 8,
+    marginBottom: 10, borderWidth: 1, borderColor: '#FDE68A',
+  },
+  offlineBannerTxt: { flex: 1, fontSize: 12, color: '#92400E' },
+  emptyGroupWrap: { alignItems: 'center', paddingVertical: 24 },
+  emptyGroupTitle: { fontSize: 15, fontWeight: '700', color: '#374151', marginTop: 10 },
+  emptyGroupSub:   { fontSize: 13, color: '#9CA3AF', marginTop: 4, textAlign: 'center' },
+  joinPill: {
+    backgroundColor: '#ECFDF5', borderRadius: 999,
+    paddingHorizontal: 12, paddingVertical: 5,
+    borderWidth: 1, borderColor: '#A7F3D0',
+  },
+  joinPillTxt: { fontSize: 12, fontWeight: '700', color: '#059669' },  primaryActionBtn: {
     flex: 1,
     flexDirection: 'row',
     height: 48,
