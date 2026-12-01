@@ -101,6 +101,74 @@ const PROGRAM_DATA = {
       { nama: 'Pendinginan',      label: '45 detik',   durasi: 45, reps: 0  },
     ],
   },
+
+  // ... (item id '1' sampai '4' yang lama tetap dipertahankan, tambahkan 5-8) ...
+  '5': {
+    img:          IMG_DEFAULT,
+    kategori:     'Kekuatan',
+    fokus:        'Seluruh tubuh',
+    judul:        'Program Fondasi & Kekuatan Dasar',
+    totalMenit:   20,
+    kalori:       120,
+    totalRound:   3,
+    alat:         'Tidak perlu alat (Matras opsional)',
+    deskripsi:    'Program fondasi untuk membangun kekuatan dasar seluruh tubuh menggunakan gerakan bodyweight utama yang efektif bagi pemula.',
+    gerakan: [
+      { nama: 'Squat',   label: '15 repetisi', durasi: 0,  reps: 15 },
+      { nama: 'Plank',   label: '30 detik',    durasi: 30, reps: 0  },
+      { nama: 'Push up', label: '12 repetisi', durasi: 0,  reps: 12 },
+    ],
+  },
+  '6': {
+    img:          IMG_DEFAULT,
+    kategori:     'Kekuatan',
+    fokus:        'Otot Inti (Core)',
+    judul:        'Program Inti & Kestabilan Samping',
+    totalMenit:   15,
+    kalori:       110,
+    totalRound:   3,
+    alat:         'Matras (opsional)',
+    deskripsi:    'Latihan terfokus untuk memperkuat otot perut bagian tengah dan samping (obliques) guna meningkatkan kestabilan postur tubuh.',
+    gerakan: [
+      { nama: 'Sit up',        label: '15 repetisi', durasi: 0,  reps: 15 },
+      { nama: 'Side plank',    label: '30 detik',    durasi: 30, reps: 0  },
+      { nama: 'Russian twist', label: '20 repetisi', durasi: 0,  reps: 20 },
+    ],
+  },
+  '7': {
+    img:          IMG_DEFAULT,
+    kategori:     'Kekuatan',
+    fokus:        'Kaki & Pinggul',
+    judul:        'Program Kaki & Pinggul',
+    totalMenit:   20,
+    kalori:       135,
+    totalRound:   3,
+    alat:         'Tidak perlu alat',
+    deskripsi:    'Rangkaian gerakan tubuh bagian bawah untuk melatih kekuatan otot paha, betis, dan mengencangkan otot pinggul (glutes).',
+    gerakan: [
+      { nama: 'Lunges',       label: '12 repetisi', durasi: 0, reps: 12 },
+      { nama: 'Squat',        label: '15 repetisi', durasi: 0, reps: 15 },
+      { nama: 'Glute bridge', label: '15 repetisi', durasi: 0, reps: 15 },
+    ],
+  },
+  '8': {
+    img:          IMG_DEFAULT,
+    kategori:     'Kardio',
+    fokus:        'Seluruh tubuh',
+    judul:        'Program Kardio',
+    totalMenit:   15,
+    kalori:       160,
+    totalRound:   3,
+    alat:         'Tidak perlu alat',
+    deskripsi:    'Latihan kardio intensitas sedang tanpa alat untuk memacu detak jantung, membakar kalori, dan meningkatkan stamina tubuh.',
+    gerakan: [
+      { nama: 'Jumping jack',     label: '30 repetisi', durasi: 0, reps: 30 },
+      { nama: 'Burpee',           label: '10 repetisi', durasi: 0, reps: 10 },
+      { nama: 'Mountain climber', label: '20 repetisi', durasi: 0, reps: 20 },
+    ],
+  },
+
+  
 };
 
 // ── Komponen baris gerakan ────────────────────────────────────────────────────

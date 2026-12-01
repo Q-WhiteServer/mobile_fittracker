@@ -6,6 +6,7 @@ import {
   TextInput,
   ScrollView,
   TouchableOpacity,
+  Pressable,
   Image,
   StatusBar,
 } from 'react-native';
@@ -69,7 +70,6 @@ export default function DiscoverScreen() {
     );
   };
 
-  // Filter program berdasarkan kategori dan input pencarian
   const filteredPrograms = RECOMMENDED_PROGRAMS.filter((item) => {
     const matchCategory =
       selectedCategory === 'Untukmu' || item.category === selectedCategory;
@@ -87,6 +87,7 @@ export default function DiscoverScreen() {
         style={styles.container}
         contentContainerStyle={styles.contentContainer}
         showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
       >
         {/* Header */}
         <View style={styles.header}>
@@ -94,12 +95,7 @@ export default function DiscoverScreen() {
             <Text style={styles.headerTitle}>Temukan</Text>
             <Text style={styles.headerSubtitle}>Gerakan baru, semangat baru.</Text>
           </View>
-          <TouchableOpacity
-            style={styles.headerBookmarkBtn}
-            onPress={() => {
-              // Nanti bisa diarahkan ke halaman bookmark, misal: router.push('/bookmarks')
-            }}
-          >
+          <TouchableOpacity style={styles.headerBookmarkBtn}>
             <Ionicons name="bookmark-outline" size={22} color="#374151" />
           </TouchableOpacity>
         </View>
@@ -147,9 +143,16 @@ export default function DiscoverScreen() {
         {/* Section: Rekomendasi program */}
         <View style={styles.sectionHeader}>
           <Text style={styles.sectionTitle}>Rekomendasi program</Text>
-          <TouchableOpacity>
+          <Pressable
+            onPress={() => router.navigate('/program/all')}
+            hitSlop={16}
+            style={({ pressed }) => [
+              styles.seeAllBtn,
+              pressed && { opacity: 0.6 },
+            ]}
+          >
             <Text style={styles.seeAllText}>Lihat semua</Text>
-          </TouchableOpacity>
+          </Pressable>
         </View>
 
         {filteredPrograms.length === 0 ? (
@@ -167,10 +170,7 @@ export default function DiscoverScreen() {
                   key={item.id}
                   style={styles.programCard}
                   activeOpacity={0.85}
-                  onPress={() => {
-                    // Contoh navigasi ke detail program:
-                    // router.push(`/program/${item.id}`)
-                  }}
+                  onPress={() => router.push(`/program/${item.id}`)}
                 >
                   <View style={styles.imageWrapper}>
                     <Image
@@ -208,9 +208,16 @@ export default function DiscoverScreen() {
         {/* Section: Peregangan */}
         <View style={[styles.sectionHeader, { marginTop: 24 }]}>
           <Text style={styles.sectionTitle}>Peregangan</Text>
-          <TouchableOpacity>
+          <Pressable
+            onPress={() => router.navigate('/peregangan/all')}
+            hitSlop={16}
+            style={({ pressed }) => [
+              styles.seeAllBtn,
+              pressed && { opacity: 0.6 },
+            ]}
+          >
             <Text style={styles.seeAllText}>Lihat semua</Text>
-          </TouchableOpacity>
+          </Pressable>
         </View>
         <Text style={styles.sectionSubtitle}>
           Siapkan tubuh sebelum latihan, pulihkan setelahnya.
@@ -222,10 +229,7 @@ export default function DiscoverScreen() {
               key={item.id}
               style={styles.stretchCard}
               activeOpacity={0.8}
-              onPress={() => {
-                // Contoh navigasi ke detail peregangan:
-                // router.push(`/program/${item.id}`)
-              }}
+              onPress={() => router.push(`/peregangan/${item.id}`)}
             >
               <View style={styles.stretchIconBox}>
                 {item.iconFamily === 'Feather' ? (
@@ -340,6 +344,10 @@ const styles = StyleSheet.create({
     fontSize: 17,
     fontWeight: '700',
     color: '#1F2937',
+  },
+  seeAllBtn: {
+    paddingVertical: 6,
+    paddingHorizontal: 8,
   },
   seeAllText: {
     fontSize: 13,

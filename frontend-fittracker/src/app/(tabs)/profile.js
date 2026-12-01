@@ -475,19 +475,8 @@ export default function ProfileScreen() {
             <Text style={s.editPhysTxt}>Perbarui data fisik</Text>
           </Pressable>
         </View>
-
-        {/* Section: Sistem */}
-        <Text style={s.sectionTitle}>Sistem</Text>
-        <View style={s.card}>
-          <SystemRow icon="download-outline"           label="Unduhan offline"   right={<Text style={s.sysRight}>12 program • 148 MB</Text>} chevron />
-          <View style={s.divider} />
-          <SystemRow icon="language-outline"           label="Bahasa"            right={<Text style={s.sysRight}>Indonesia</Text>} />
-          <View style={s.divider} />
-          <SystemRow icon="help-circle-outline"        label="Bantuan &amp; privasi"  chevron />
-          <View style={s.divider} />
-          <SystemRow icon="information-circle-outline" label="Tentang FitTracker" right={<Text style={s.sysRight}>v1.4.0</Text>} />
-        </View>
-
+        
+        
         {/* Logout */}
         <Pressable
           style={s.logoutBtn}

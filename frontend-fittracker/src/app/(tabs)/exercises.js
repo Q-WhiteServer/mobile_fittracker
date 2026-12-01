@@ -55,6 +55,32 @@ const ALL_PROGRAMS = [
     judul: 'Upper Body Blast', meta: '25 menit • Menengah',
     offline: true, filter: ['Kekuatan'],
   },
+
+  // ... (item id '1' sampai '4' yang lama tetap dipertahankan) ...
+  {
+    id: '5', img: IMG_KEKUATAN,
+    kategori: 'Kekuatan', fokus: 'Seluruh tubuh',
+    judul: 'Program Fondasi & Kekuatan Dasar', meta: '20 menit • Rendah',
+    offline: true, filter: ['Kekuatan'],
+  },
+  {
+    id: '6', img: IMG_KEKUATAN,
+    kategori: 'Kekuatan', fokus: 'Otot Inti (Core)',
+    judul: 'Program Inti & Kestabilan Samping', meta: '15 menit • Menengah',
+    offline: true, filter: ['Kekuatan'],
+  },
+  {
+    id: '7', img: IMG_OLAHRAGA,
+    kategori: 'Kekuatan', fokus: 'Kaki & Pinggul',
+    judul: 'Program Kaki & Pinggul', meta: '20 menit • Rendah',
+    offline: true, filter: ['Kekuatan'],
+  },
+  {
+    id: '8', img: IMG_KARDIO,
+    kategori: 'Kardio', fokus: 'Seluruh tubuh',
+    judul: 'Program Kardio', meta: '15 menit • Menengah',
+    offline: true, filter: ['Kardio'],
+  },
 ];
 
 const PEREGANGAN = [
@@ -227,8 +253,9 @@ export default function DiscoverScreen() {
         {/* ── 3. Rekomendasi Program ── */}
         <View style={s.sectionRow}>
           <Text style={s.sectionTitle}>Rekomendasi program</Text>
-          {/* Statis — bukan Pressable */}
-          <Text style={s.linkGreen}>Lihat semua</Text>
+          <Pressable onPress={() => router.push('/program/all')} hitSlop={12}>
+            <Text style={s.linkGreen}>Lihat semua</Text>
+          </Pressable>
         </View>
 
         {filtered.length === 0 ? (
@@ -247,8 +274,9 @@ export default function DiscoverScreen() {
         {/* ── 4. Peregangan ── */}
         <View style={[s.sectionRow, { marginTop: 24 }]}>
           <Text style={s.sectionTitle}>Peregangan</Text>
-          {/* Statis — bukan Pressable */}
-          <Text style={s.linkGreen}>Lihat semua</Text>
+          <Pressable onPress={() => router.push('/peregangan/all')} hitSlop={12}>
+            <Text style={s.linkGreen}>Lihat semua</Text>
+          </Pressable>
         </View>
         <Text style={s.sectionDesc}>
           Siapkan tubuh sebelum latihan, pulihkan setelahnya.

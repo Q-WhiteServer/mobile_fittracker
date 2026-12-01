@@ -20,8 +20,12 @@ function RootStack() {
       <Stack.Screen name="onboarding" options={{ headerShown: false }} />
       <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
       <Stack.Screen name="exercise/[id]"  options={{ title: 'Detail Latihan' }} />
+      
+      <Stack.Screen name="program/all"    options={{ headerShown: false }} />
       <Stack.Screen name="program/[id]"   options={{ headerShown: false }} />
+      <Stack.Screen name="peregangan/all" options={{ headerShown: false }} />
       <Stack.Screen name="peregangan/[id]" options={{ headerShown: false }} />
+      
       <Stack.Screen name="plan/create"       options={{ title: 'Buat Jadwal', headerShown: false }} />
       <Stack.Screen name="plan/[id]"         options={{ title: 'Detail Jadwal' }} />
       <Stack.Screen name="plan/edit-exercise" options={{ headerShown: false }} />
