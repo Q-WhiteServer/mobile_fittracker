@@ -463,3 +463,79 @@ export async function syncOfflineQueue(userId) {
 export async function syncPendingData(userId) {
   return syncOfflineQueue(userId);
 }
+
+// ===========================================================================
+// CUSTOM PROGRAMS — program buatan user, tampil di rekomendasi
+// ===========================================================================
+export async function getCustomPrograms(userId) {
+  return (await getJSON(userKey(userId, KEYS.CUSTOM_PROGRAMS))) || [];
+}
+
+export async function saveCustomProgram(userId, program) {
+  const list = await getCustomPrograms(userId);
+  // Hindari duplikat berdasarkan nama
+  const idx = list.findIndex((p) => p.id === program.id);
+  if (idx >= 0) {
+    list[idx] = program; // update
+  } else {
+    list.unshift(program); // tambah di depan
+  }
+  await setJSON(userKey(userId, KEYS.CUSTOM_PROGRAMS), list);
+  return list;
+}
+
+export async function deleteCustomProgram(userId, programId) {
+  const list = await getCustomPrograms(userId);
+  await setJSON(userKey(userId, KEYS.CUSTOM_PROGRAMS), list.filter((p) => p.id !== programId));
+}
+// ===========================================================================
+
+// Hitung nomor minggu ISO (YYYY-WW)
+function isoWeek(date = new Date()) {
+  const d = new Date(date);
+  d.setHours(0, 0, 0, 0);
+  d.setDate(d.getDate() + 3 - ((d.getDay() + 6) % 7));
+  const w = new Date(d.getFullYear(), 0, 4);
+  const weekNum = 1 + Math.round(((d - w) / 86400000 - 3 + (w.getDay() + 6) % 7) / 7);
+  return `${d.getFullYear()}-W${String(weekNum).padStart(2, '0')}`;
+}
+
+// Ambil progress minggu ini
+export async function getWeeklyProgress(userId) {
+  const raw = await getJSON(userKey(userId, KEYS.WEEKLY_PROGRESS));
+  const week = isoWeek();
+  if (!raw || raw.week !== week) {
+    // Minggu baru — reset
+    return { week, done: [] };
+  }
+  return raw;
+}
+
+// Tandai satu program selesai (bisa dilakukan kapan saja dalam minggu ini)
+export async function markProgramDone(userId, programId) {
+  const prog = await getWeeklyProgress(userId);
+  // Key hanya pakai programId — tidak terikat tanggal agar bisa selesai kapan saja
+  if (!prog.done.includes(programId)) {
+    prog.done.push(programId);
+    await setJSON(userKey(userId, KEYS.WEEKLY_PROGRESS), prog);
+  }
+  return prog;
+}
+
+// Hitung berapa program yang sudah selesai minggu ini
+export async function countWeeklyDone(userId) {
+  const prog = await getWeeklyProgress(userId);
+  return prog.done.length;
+}
+
+// Cek apakah program tertentu sudah selesai minggu ini
+export async function isProgramDoneToday(userId, programId) {
+  const prog = await getWeeklyProgress(userId);
+  return prog.done.includes(programId);
+}
+
+// Ambil set program yang sudah selesai minggu ini
+export async function getDonePrograms(userId) {
+  const prog = await getWeeklyProgress(userId);
+  return new Set(prog.done);
+}

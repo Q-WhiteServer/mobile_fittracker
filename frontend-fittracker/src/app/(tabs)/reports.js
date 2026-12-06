@@ -39,21 +39,42 @@ const SCREEN_W = Dimensions.get('window').width;
 const CHART_H  = 140;
 const CHART_W  = SCREEN_W - 64;
 
-// ── Mock data fallback (sesuai desain) ────────────────────────────────────────
+// ── Mock data fallback ────────────────────────────────────────────────────────
 const MOCK_LATIHAN_DAYS = new Set([1, 3, 5, 7, 9, 10, 12, 13]);
+const MOCK_WEIGHT_POINTS = [];   // kosong → user diminta catat berat sendiri
+const MOCK_RIWAYAT       = [];   // kosong → tampil "belum ada" jika tidak ada API data
 
-const MOCK_WEIGHT_POINTS = [
-  { tanggal: '2026-10-01', berat: 69.0 },
-  { tanggal: '2026-10-05', berat: 68.5 },
-  { tanggal: '2026-10-09', berat: 68.0 },
-  { tanggal: '2026-10-14', berat: 67.8 },
-];
+// ── Helper: hitung delta berat per minggu dari array weight_history ───────────
+// Mengelompokkan entri berat ke minggu ISO dan menghitung selisih awal→akhir
+function hitungDeltaMingguan(weightHistory) {
+  if (!weightHistory || weightHistory.length < 2) return [];
 
-const MOCK_RIWAYAT = [
-  { id: '1', nama: 'Lengan & Dada',      tanggal: 'Sel, 13 Okt • 18.00', detail: '24 menit • Estimasi 165 kkal' },
-  { id: '2', nama: 'Full Body Kekuatan', tanggal: 'Sen, 12 Okt • 18.00', detail: '30 menit • Estimasi 210 kkal' },
-  { id: '3', nama: 'Yoga & Mobilitas',   tanggal: 'Sab, 10 Okt • 08.00', detail: '25 menit • Estimasi 160 kkal' },
-];
+  // Kelompokkan per minggu ISO (YYYY-WW)
+  const weekMap = {};
+  for (const w of weightHistory) {
+    const d  = new Date(w.tanggal);
+    const wd = d.getDay() === 0 ? 6 : d.getDay() - 1; // Mon=0
+    const mon = new Date(d);
+    mon.setDate(d.getDate() - wd);
+    const key = `${mon.getFullYear()}-W${String(
+      Math.ceil(((mon - new Date(mon.getFullYear(), 0, 1)) / 86400000 + 1) / 7)
+    ).padStart(2, '0')}`;
+    if (!weekMap[key]) weekMap[key] = { key, entries: [], monDate: mon };
+    weekMap[key].entries.push(Number(w.berat));
+  }
+
+  // Untuk setiap minggu hitung delta (akhir - awal)
+  const BLN = ['Jan','Feb','Mar','Apr','Mei','Jun','Jul','Agu','Sep','Okt','Nov','Des'];
+  return Object.values(weekMap)
+    .sort((a, b) => a.key.localeCompare(b.key))
+    .map((wk) => {
+      const delta  = wk.entries[wk.entries.length - 1] - wk.entries[0];
+      const mon    = wk.monDate;
+      const sun    = new Date(mon); sun.setDate(mon.getDate() + 6);
+      const label  = `${mon.getDate()} ${BLN[mon.getMonth()]} – ${sun.getDate()} ${BLN[sun.getMonth()]}`;
+      return { label, delta, avg: wk.entries.reduce((a, b) => a + b, 0) / wk.entries.length };
+    });
+}
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 function daysInMonth(y, m)  { return new Date(y, m, 0).getDate(); }
@@ -274,15 +295,14 @@ export default function ReportsScreen() {
     ? Math.round(summary.estimasi_kalori ?? 0).toLocaleString('id-ID')
     : '1.460';
 
-  // ── Berat: API atau mock ──────────────────────────────────────────────────
-  const weightPoints = data?.weight_history?.length
-    ? data.weight_history
-    : MOCK_WEIGHT_POINTS;
-  const beratNow   = data?.berat_saat_ini ? Number(data.berat_saat_ini) : 67.8;
-  const beratDelta = data?.berat_delta    ? Number(data.berat_delta)    : -1.2;
+  // ── Berat: API atau kosong ────────────────────────────────────────────────
+  const weightPoints   = data?.weight_history?.length ? data.weight_history : MOCK_WEIGHT_POINTS;
+  const beratNow       = data?.berat_saat_ini ? Number(data.berat_saat_ini) : null;
+  const beratDeltaRaw  = data?.berat_delta    ? Number(data.berat_delta)    : null;
+  const deltaMingguan  = hitungDeltaMingguan(weightPoints);
 
-  // ── Riwayat: ditampilkan dari mock (data API terlalu raw untuk dipetakan) ─
-  const useApiHistory = data?.history?.length > 0;
+  // ── Riwayat: dari API (bukan mock) ───────────────────────────────────────
+  const riwayatList = data?.history || [];
 
   // ── Render ────────────────────────────────────────────────────────────────
   return (
@@ -426,22 +446,80 @@ export default function ReportsScreen() {
                 <Text style={s.cardTitle}>Perkembangan berat</Text>
                 <Pressable
                   style={s.addWeightBtn}
-                  onPress={() => { setWeightInput(String(beratNow)); setShowWeightModal(true); }}
+                  onPress={() => { setWeightInput(beratNow ? String(beratNow) : ''); setShowWeightModal(true); }}
                 >
                   <Ionicons name="add" size={16} color={MINT} />
                   <Text style={s.addWeightTxt}>Catat</Text>
                 </Pressable>
               </View>
-              <View style={s.weightHeadRow}>
-                <Text style={s.weightVal}>{Number(beratNow).toFixed(1).replace('.', ',')} kg</Text>
-                <View style={s.deltaBadge}>
-                  <Ionicons name="trending-down" size={13} color={MINT} />
-                  <Text style={s.deltaTxt}>
-                    ↓ {Math.abs(beratDelta).toFixed(1).replace('.', ',')} kg bulan ini
+
+              {beratNow ? (
+                <>
+                  {/* Berat terkini + delta bulan */}
+                  <View style={s.weightHeadRow}>
+                    <Text style={s.weightVal}>{beratNow.toFixed(1).replace('.', ',')} kg</Text>
+                    {beratDeltaRaw !== null && (
+                      <View style={[s.deltaBadge, beratDeltaRaw > 0 ? s.deltaBadgeUp : s.deltaBadgeDown]}>
+                        <Ionicons
+                          name={beratDeltaRaw > 0 ? 'trending-up' : 'trending-down'}
+                          size={13}
+                          color={beratDeltaRaw > 0 ? '#EF4444' : MINT}
+                        />
+                        <Text style={[s.deltaTxt, { color: beratDeltaRaw > 0 ? '#EF4444' : MINT }]}>
+                          {beratDeltaRaw > 0 ? '↑' : '↓'} {Math.abs(beratDeltaRaw).toFixed(1).replace('.', ',')} kg bulan ini
+                        </Text>
+                      </View>
+                    )}
+                  </View>
+
+                  {/* Grafik bulanan */}
+                  <LineChart points={weightPoints} />
+
+                  {/* ── Ringkasan per minggu ── */}
+                  {deltaMingguan.length > 0 && (
+                    <View style={s.weeklyWeightWrap}>
+                      <Text style={s.weeklyWeightTitle}>Perubahan per minggu</Text>
+                      {deltaMingguan.map((wk, i) => {
+                        const naik   = wk.delta > 0;
+                        const turun  = wk.delta < 0;
+                        const tetap  = wk.delta === 0;
+                        const color  = naik ? '#EF4444' : turun ? MINT : MUTED;
+                        const icon   = naik ? 'trending-up' : turun ? 'trending-down' : 'remove';
+                        const sign   = naik ? '+' : '';
+                        return (
+                          <View key={i} style={s.weeklyWeightRow}>
+                            <View style={[s.weeklyWeightIcon, { backgroundColor: naik ? '#FEE2E2' : turun ? MINT_L : '#F3F4F6' }]}>
+                              <Ionicons name={icon} size={14} color={color} />
+                            </View>
+                            <View style={{ flex: 1, marginLeft: 10 }}>
+                              <Text style={s.weeklyWeightLabel}>{wk.label}</Text>
+                              <Text style={[s.weeklyWeightDelta, { color }]}>
+                                {tetap
+                                  ? 'Tidak berubah'
+                                  : `${sign}${wk.delta.toFixed(1).replace('.', ',')} kg`}
+                              </Text>
+                            </View>
+                            <Text style={s.weeklyWeightAvg}>
+                              rata-rata {wk.avg.toFixed(1)} kg
+                            </Text>
+                          </View>
+                        );
+                      })}
+                    </View>
+                  )}
+                </>
+              ) : (
+                <View style={s.emptyWeight}>
+                  <Ionicons name="scale-outline" size={40} color={BORDER} />
+                  <Text style={s.emptyWeightTxt}>Belum ada data berat bulan ini.</Text>
+                  <Text style={[s.emptyWeightTxt, { fontSize: 12, marginTop: 4 }]}>
+                    Ketuk "+ Catat" untuk mulai melacak berat badanmu.
                   </Text>
+                  <Pressable style={s.emptyWeightBtn} onPress={() => { setWeightInput(''); setShowWeightModal(true); }}>
+                    <Text style={s.emptyWeightBtnTxt}>+ Catat Berat Sekarang</Text>
+                  </Pressable>
                 </View>
-              </View>
-              <LineChart points={weightPoints} />
+              )}
             </View>
 
             {/* ── 5. Riwayat Latihan ── */}
@@ -451,24 +529,42 @@ export default function ReportsScreen() {
                 <Text style={s.cardRight}>Semua {totalSesi} sesi</Text>
               </View>
 
-              {MOCK_RIWAYAT.map((h, idx, arr) => (
-                <View
-                  key={h.id}
-                  style={[
-                    s.histRow,
-                    idx < arr.length - 1 && { borderBottomWidth: 1, borderBottomColor: BORDER },
-                  ]}
-                >
-                  <View style={s.histIcon}>
-                    <Ionicons name="checkmark-circle" size={24} color={MINT} />
-                  </View>
-                  <View style={{ flex: 1 }}>
-                    <Text style={s.histName}>{h.nama}</Text>
-                    <Text style={s.histDate}>{h.tanggal}</Text>
-                    <Text style={s.histDetail}>{h.detail}</Text>
-                  </View>
+              {riwayatList.length === 0 ? (
+                <View style={s.emptyHistory}>
+                  <Ionicons name="fitness-outline" size={36} color={BORDER} />
+                  <Text style={s.emptyHistoryTxt}>Belum ada latihan tercatat bulan ini.</Text>
+                  <Text style={[s.emptyHistoryTxt, { fontSize: 12, marginTop: 4 }]}>
+                    Selesaikan program latihan agar riwayat muncul di sini.
+                  </Text>
                 </View>
-              ))}
+              ) : (
+                riwayatList.slice(0, 15).map((h, idx, arr) => {
+                  const menit  = h.durasi > 0 ? Math.round(h.durasi / 60) : null;
+                  const kalori = Math.round((h.jumlah_set || 0) * (h.reps || 1) * 0.3);
+                  return (
+                    <View
+                      key={h.id_log}
+                      style={[
+                        s.histRow,
+                        idx < arr.length - 1 && { borderBottomWidth: 1, borderBottomColor: BORDER },
+                      ]}
+                    >
+                      <View style={s.histIcon}>
+                        <Ionicons name="checkmark-circle" size={24} color={MINT} />
+                      </View>
+                      <View style={{ flex: 1 }}>
+                        <Text style={s.histName}>{h.nama_gerakan || h.nama_plan || 'Latihan'}</Text>
+                        <Text style={s.histDate}>{h.tanggal}</Text>
+                        <Text style={s.histDetail}>
+                          {h.jumlah_set || 0} set × {h.reps || 0} rep
+                          {menit ? ` • ${menit} menit` : ''}
+                          {kalori > 0 ? ` • ~${kalori} kkal` : ''}
+                        </Text>
+                      </View>
+                    </View>
+                  );
+                })
+              )}
 
               <View style={s.storedRow}>
                 <Ionicons name="download-outline" size={14} color={MINT} />

@@ -1,16 +1,8 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import {
-  Alert,
-  View,
-  Text,
-  Pressable,
-  TextInput,
-  StyleSheet,
-  Dimensions,
-  KeyboardAvoidingView,
-  Platform,
-  ScrollView,
-  ActivityIndicator,
+  Alert, View, Text, Pressable, TextInput, StyleSheet,
+  Dimensions, KeyboardAvoidingView, Platform, ScrollView,
+  ActivityIndicator, Keyboard,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -27,6 +19,13 @@ export default function RegisterScreen() {
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [showPass, setShowPass] = useState(false);
+  const [keyboardVisible, setKeyboardVisible] = useState(false);
+
+  useEffect(() => {
+    const show = Keyboard.addListener('keyboardDidShow', () => setKeyboardVisible(true));
+    const hide = Keyboard.addListener('keyboardDidHide', () => setKeyboardVisible(false));
+    return () => { show.remove(); hide.remove(); };
+  }, []);
 
   async function handleRegister() {
     if (!namaLengkap || !email || !password) {
@@ -35,8 +34,7 @@ export default function RegisterScreen() {
     }
     setLoading(true);
     try {
-      const user = await register(namaLengkap, email, password);
-      // Register selalu menuju onboarding karena user baru belum mengisi data fisik
+      await register(namaLengkap, email, password);
       router.replace('/onboarding');
     } catch (error) {
       Alert.alert('Registrasi Gagal', error.message);
@@ -48,15 +46,17 @@ export default function RegisterScreen() {
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
       <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         style={{ flex: 1 }}
+        keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 0}
       >
         <ScrollView
           contentContainerStyle={styles.scroll}
           keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
         >
-          {/* ── Hero ── */}
-          <View style={styles.hero}>
+          {/* ── Hero — mengecil saat keyboard muncul ── */}
+          <View style={[styles.hero, keyboardVisible && { height: SCREEN_HEIGHT * 0.18, paddingBottom: 10 }]}>
             <View
               style={[
                 styles.decoCircle,
@@ -70,10 +70,10 @@ export default function RegisterScreen() {
               ]}
             />
             <View style={styles.heroBadge}>
-              <Ionicons name="barbell" size={56} color="#FFFFFF" />
+              <Ionicons name="barbell" size={keyboardVisible ? 28 : 56} color="#FFFFFF" />
             </View>
-            <Text style={styles.heroBrand}>FitTracker</Text>
-            <Text style={styles.heroTagline}>Mulai perjalanan fitness Anda</Text>
+            {!keyboardVisible && <Text style={styles.heroBrand}>FitTracker</Text>}
+            {!keyboardVisible && <Text style={styles.heroTagline}>Mulai perjalanan fitness Anda</Text>}
           </View>
 
           {/* ── Form card ── */}

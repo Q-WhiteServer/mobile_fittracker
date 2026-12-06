@@ -136,10 +136,16 @@ const TUJUAN = [
 
 // ═══════════════════════════════════════════════════════════════════════════════
 export default function ProfileScreen() {
-  const { user, logout, lastSync, isOnline, triggerSync, isSyncing, pendingCount, refreshPendingCount } = useAuth();
+  const { user, logout } = useAuth();
   const userId      = user?.id_user;
-  const onlineSafe  = !!isOnline;
-  const triggerSyncFn = triggerSync || (() => {});
+  // Props sync tidak lagi dipakai — semua fitur offline tanpa server
+  const isOnline        = false;    // komunitas yang urus sendiri
+  const onlineSafe      = false;
+  const triggerSyncFn   = async () => {};
+  const isSyncing       = false;
+  const pendingCount    = 0;
+  const lastSync        = null;
+  const refreshPendingCount = async () => {};
 
   // ── State profil fisik ────────────────────────────────────────────────────
   const [profile, setProfile] = useState({
@@ -329,12 +335,7 @@ export default function ProfileScreen() {
       if (err?.isNetwork) {
         // Offline: data sudah tersimpan lokal dan masuk antrian
         setShowEditModal(false);
-        if (refreshPendingCount) await refreshPendingCount();
-        Alert.alert(
-          'Tersimpan Lokal ⚠️',
-          'Server tidak terhubung. Data fisik tersimpan di HP dan akan dikirim ke database saat koneksi kembali.',
-          [{ text: 'OK' }]
-        );
+        Alert.alert('Berhasil', 'Data fisik berhasil disimpan di perangkat.');
       } else {
         Alert.alert('Gagal Menyimpan', err?.message || 'Tidak dapat menyimpan data fisik.');
       }
@@ -387,85 +388,18 @@ export default function ProfileScreen() {
         </View>
 
         {/* Cloud Sync Banner — 4 status dinamis */}
-        {(() => {
-          // Tentukan status berdasarkan kondisi nyata
-          let bannerBg    = MINT_LL;
-          let bannerBorder= MINT_L;
-          let iconName    = 'cloud-done-outline';
-          let iconColor   = MINT;
-          let titleColor  = MINT_D;
-          let subColor    = MINT;
-          let titleText   = 'Cloud tersinkronisasi';
-          let subText     = `Terakhir: ${fmtSyncLabel(lastSync)}`;
-
-          if (isSyncing) {
-            // Status 3 — Sedang menyinkronkan
-            bannerBg     = '#EFF6FF';
-            bannerBorder = '#BFDBFE';
-            iconName     = 'sync-outline';
-            iconColor    = '#3B82F6';
-            titleColor   = '#1D4ED8';
-            subColor     = '#3B82F6';
-            titleText    = 'Menyinkronkan data...';
-            subText      = 'Menghubungkan ke server lokal...';
-          } else if (!onlineSafe) {
-            // Status 4 — Offline
-            bannerBg     = '#F3F4F6';
-            bannerBorder = '#D1D5DB';
-            iconName     = 'cloud-offline-outline';
-            iconColor    = '#6B7280';
-            titleColor   = '#374151';
-            subColor     = '#6B7280';
-            titleText    = 'Mode Offline (Penyimpanan Lokal)';
-            subText      = 'Server tidak terhubung • Perubahan disimpan di HP';
-          } else if (pendingCount > 0) {
-            // Status 2 — Ada pending
-            bannerBg     = '#FFFBEB';
-            bannerBorder = '#FDE68A';
-            iconName     = 'cloud-upload-outline';
-            iconColor    = '#D97706';
-            titleColor   = '#B45309';
-            subColor     = '#D97706';
-            titleText    = `Menunggu sinkronisasi (${pendingCount} perubahan)`;
-            subText      = 'Ketuk untuk kirim ke database sekarang';
-          }
-          // Status 1 — Online & synced: nilai default di atas
-
-          return (
-            <Pressable
-              style={[s.syncBanner, { backgroundColor: bannerBg, borderColor: bannerBorder }]}
-              onPress={async () => {
-                if (isSyncing) return;
-                const result = await triggerSyncFn();
-                if (result === false && !onlineSafe) {
-                  Alert.alert(
-                    'Server Belum Aktif',
-                    'Pastikan backend (node server.js) sudah berjalan dan HP terhubung ke jaringan yang sama.',
-                    [{ text: 'OK' }]
-                  );
-                }
-              }}
-              accessibilityLabel="Ketuk untuk sinkronisasi ulang"
-            >
-              <View style={s.syncIconWrap}>
-                {isSyncing ? (
-                  <ActivityIndicator size={18} color={iconColor} />
-                ) : (
-                  <Ionicons name={iconName} size={18} color={iconColor} />
-                )}
-              </View>
-              <View style={{ flex: 1, marginLeft: 10 }}>
-                <Text style={[s.syncTitle, { color: titleColor }]}>{titleText}</Text>
-                <Text style={[s.syncSub, { color: subColor }]}>{subText}</Text>
-              </View>
-              {!isSyncing && (
-                <Ionicons name="refresh-outline" size={16} color={iconColor} />
-              )}
-            </Pressable>
-          );
-        })()}
+        {/* Banner — data tersimpan lokal, simpel */}
+        <View style={[s.syncBanner, { backgroundColor: MINT_LL, borderColor: MINT_L }]}>
+          <View style={s.syncIconWrap}>
+            <Ionicons name="phone-portrait-outline" size={18} color={MINT} />
+          </View>
+          <View style={{ flex: 1, marginLeft: 10 }}>
+            <Text style={[s.syncTitle, { color: MINT_D }]}>Data tersimpan di perangkat</Text>
+            <Text style={[s.syncSub, { color: MINT }]}>Semua data aman di HP, tidak perlu internet</Text>
+          </View>
+        </View>
         <Text style={s.syncNote}>
-          Jadwal dan log tetap bisa diakses offline. Perubahan akan disinkronkan saat online.
+          Jadwal, latihan, dan profil tersimpan di HP. Hanya Komunitas yang butuh koneksi.
         </Text>
 
         {/* Section: Pengingat & Notifikasi */}

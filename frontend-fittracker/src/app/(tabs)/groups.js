@@ -40,7 +40,7 @@ export default function GroupsScreen() {
 
     // 3. Ambil dari server (timeout 6 detik)
     try {
-      const timeout = new Promise((_, r) => setTimeout(() => r(new Error('timeout')), 6000));
+      const timeout = new Promise((_, r) => setTimeout(() => r(new Error('timeout')), 3000));
       const res = await Promise.race([api.getGroups(), timeout]);
       const fresh = res.groups || [];
 

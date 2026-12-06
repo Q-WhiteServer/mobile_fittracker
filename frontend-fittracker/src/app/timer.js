@@ -20,7 +20,8 @@ import { Image } from 'expo-image';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useFocusEffect, router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import { useAuth } from '../context/AuthContext';
+import { markProgramDone, createLog } from '../localStore';
 
 // ── Mapping nama gerakan → aset GIF/PNG ──────────────────────────────────────
 const EXERCISE_ASSETS = {
@@ -101,6 +102,8 @@ const DEFAULT_EXERCISES = [
 // ═══════════════════════════════════════════════════════════════════════════════
 export default function TimerScreen() {
   const params = useLocalSearchParams();
+  const { user } = useAuth();
+  const uid = user?.id_user;
 
   // Parse daftar gerakan dari params atau pakai default
   const exercises = (() => {
@@ -266,8 +269,12 @@ export default function TimerScreen() {
     if (nextEx >= exercises.length) { nextRound += 1; nextEx = 0; }
 
     if (nextRound > totalRound) {
-      // Semua selesai
-      Alert.alert('Selesai! 🎉', `${totalRound} putaran × ${exercises.length} gerakan tuntas!`, [
+      // Semua selesai — tandai program done untuk target mingguan
+      const programId = params.program_id;
+      if (programId && uid) {
+        try { await markProgramDone(uid, programId); } catch { /* abaikan */ }
+      }
+      Alert.alert('Selesai! 🎉', `${totalRound} putaran × ${exercises.length} gerakan tuntas!\n\nTarget mingguan diperbarui.`, [
         { text: 'Kembali', onPress: () => router.back() },
       ]);
       return;

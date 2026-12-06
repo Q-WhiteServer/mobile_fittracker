@@ -1,16 +1,8 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import {
-  Alert,
-  View,
-  Text,
-  Pressable,
-  TextInput,
-  StyleSheet,
-  Dimensions,
-  KeyboardAvoidingView,
-  Platform,
-  ScrollView,
-  ActivityIndicator,
+  Alert, View, Text, Pressable, TextInput, StyleSheet,
+  Dimensions, KeyboardAvoidingView, Platform, ScrollView,
+  ActivityIndicator, Keyboard,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -28,6 +20,13 @@ export default function LoginScreen() {
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [showPass, setShowPass] = useState(false);
+  const [keyboardVisible, setKeyboardVisible] = useState(false);
+
+  useEffect(() => {
+    const show = Keyboard.addListener('keyboardDidShow', () => setKeyboardVisible(true));
+    const hide = Keyboard.addListener('keyboardDidHide', () => setKeyboardVisible(false));
+    return () => { show.remove(); hide.remove(); };
+  }, []);
 
   async function handleLogin() {
     if (!email || !password) {
@@ -36,8 +35,7 @@ export default function LoginScreen() {
     }
     setLoading(true);
     try {
-      const user = await login(email, password);
-      // Cek apakah onboarding sudah dilakukan
+      await login(email, password);
       const onboardDone = await AsyncStorage.getItem(KEYS.ONBOARDING);
       if (onboardDone === 'true') {
         router.replace('/home');
@@ -45,16 +43,7 @@ export default function LoginScreen() {
         router.replace('/onboarding');
       }
     } catch (error) {
-      // Pesan offline yang ramah
-      if (error.isNetwork) {
-        Alert.alert(
-          'Tidak Ada Koneksi',
-          'Login memerlukan koneksi internet. Pastikan kamu terhubung ke Wi-Fi atau data seluler, lalu coba lagi.',
-          [{ text: 'OK' }]
-        );
-      } else {
-        Alert.alert('Login Gagal', error.message);
-      }
+      Alert.alert('Login Gagal', error.message);
     } finally {
       setLoading(false);
     }

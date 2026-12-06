@@ -9,7 +9,7 @@
  * - Daftar peregangan (statis, tidak bisa diklik)
  */
 
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useCallback } from 'react';
 import {
   View, Text, Pressable, ScrollView, StyleSheet,
   TextInput, Image,
@@ -17,7 +17,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { colors } from '../../theme';
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 
 // ── Aset gambar ───────────────────────────────────────────────────────────────
 let IMG_OLAHRAGA = null;
@@ -28,59 +28,18 @@ const IMG_KEKUATAN = IMG_OLAHRAGA;
 const IMG_KARDIO   = IMG_OLAHRAGA;
 
 // ── Data ──────────────────────────────────────────────────────────────────────
-const FILTERS = ['Untukmu', 'Kekuatan', 'Kardio', 'Yoga'];
+const FILTERS = ['Untukmu', 'Kekuatan', 'Kardio', 'Yoga', 'Full Body'];
 
 const ALL_PROGRAMS = [
-  {
-    id: '1', img: IMG_KEKUATAN,
-    kategori: 'Kekuatan', fokus: 'Seluruh tubuh',
-    judul: 'Kuat dari Rumah', meta: '20 menit • Rendah',
-    offline: true, filter: ['Untukmu', 'Kekuatan'],
-  },
-  {
-    id: '2', img: IMG_KARDIO,
-    kategori: 'Kardio', fokus: 'Seluruh tubuh',
-    judul: 'Kardio Tanpa Alat', meta: '15 menit • Menengah',
-    offline: true, filter: ['Untukmu', 'Kardio'],
-  },
-  {
-    id: '3', img: null,
-    kategori: 'Yoga', fokus: 'Fleksibilitas',
-    judul: 'Yoga Pagi', meta: '20 menit • Rendah',
-    offline: false, filter: ['Yoga'],
-  },
-  {
-    id: '4', img: IMG_OLAHRAGA,
-    kategori: 'Kekuatan', fokus: 'Lengan',
-    judul: 'Upper Body Blast', meta: '25 menit • Menengah',
-    offline: true, filter: ['Kekuatan'],
-  },
-
-  // ... (item id '1' sampai '4' yang lama tetap dipertahankan) ...
-  {
-    id: '5', img: IMG_KEKUATAN,
-    kategori: 'Kekuatan', fokus: 'Seluruh tubuh',
-    judul: 'Program Fondasi & Kekuatan Dasar', meta: '20 menit • Rendah',
-    offline: true, filter: ['Kekuatan'],
-  },
-  {
-    id: '6', img: IMG_KEKUATAN,
-    kategori: 'Kekuatan', fokus: 'Otot Inti (Core)',
-    judul: 'Program Inti & Kestabilan Samping', meta: '15 menit • Menengah',
-    offline: true, filter: ['Kekuatan'],
-  },
-  {
-    id: '7', img: IMG_OLAHRAGA,
-    kategori: 'Kekuatan', fokus: 'Kaki & Pinggul',
-    judul: 'Program Kaki & Pinggul', meta: '20 menit • Rendah',
-    offline: true, filter: ['Kekuatan'],
-  },
-  {
-    id: '8', img: IMG_KARDIO,
-    kategori: 'Kardio', fokus: 'Seluruh tubuh',
-    judul: 'Program Kardio', meta: '15 menit • Menengah',
-    offline: true, filter: ['Kardio'],
-  },
+  { id: '1', img: IMG_KEKUATAN, kategori: 'Kekuatan', fokus: 'Seluruh tubuh',   judul: 'Kuat dari Rumah',                    meta: '20 menit • Rendah',   offline: true,  filter: ['Untukmu','Kekuatan'] },
+  { id: '2', img: IMG_KARDIO,   kategori: 'Kardio',   fokus: 'Seluruh tubuh',   judul: 'Kardio Tanpa Alat',                  meta: '15 menit • Menengah', offline: true,  filter: ['Untukmu','Kardio']   },
+  { id: '3', img: null,         kategori: 'Yoga',     fokus: 'Fleksibilitas',   judul: 'Yoga Pagi',                          meta: '20 menit • Rendah',   offline: false, filter: ['Yoga']               },
+  { id: '4', img: IMG_OLAHRAGA, kategori: 'Kekuatan', fokus: 'Lengan',          judul: 'Upper Body Blast',                   meta: '25 menit • Menengah', offline: true,  filter: ['Kekuatan']           },
+  { id: '5', img: IMG_KEKUATAN, kategori: 'Kekuatan', fokus: 'Seluruh tubuh',   judul: 'Program Fondasi & Kekuatan Dasar',   meta: '20 menit • Rendah',   offline: true,  filter: ['Kekuatan']           },
+  { id: '6', img: IMG_KEKUATAN, kategori: 'Kekuatan', fokus: 'Otot Inti (Core)',judul: 'Program Inti & Kestabilan Samping',  meta: '15 menit • Menengah', offline: true,  filter: ['Kekuatan']           },
+  { id: '7', img: IMG_OLAHRAGA, kategori: 'Kekuatan', fokus: 'Kaki & Pinggul',  judul: 'Program Kaki & Pinggul',             meta: '20 menit • Rendah',   offline: true,  filter: ['Kekuatan']           },
+  { id: '8', img: IMG_KARDIO,   kategori: 'Kardio',   fokus: 'Seluruh tubuh',   judul: 'Program Kardio Intensitas Tinggi',   meta: '15 menit • Menengah', offline: true,  filter: ['Kardio']             },
+  { id: '9', img: IMG_OLAHRAGA, kategori: 'Full Body', fokus: 'Seluruh tubuh',  judul: 'Full Body Circuit',                  meta: '25 menit • Lanjutan', offline: true,  filter: ['Untukmu','Full Body'] },
 ];
 
 const PEREGANGAN = [
@@ -179,9 +138,9 @@ function PeregangCard({ item }) {
 
 // ═══════════════════════════════════════════════════════════════════════════════
 export default function DiscoverScreen() {
-  const [query,        setQuery]  = useState('');
-  const [activeFilter, setFilter] = useState('Untukmu');
-  const [programs]                = useState(ALL_PROGRAMS);
+  const [query,        setQuery]   = useState('');
+  const [activeFilter, setFilter]  = useState('Untukmu');
+  const [programs]                 = useState(ALL_PROGRAMS);
 
   const filtered = useMemo(() => {
     return programs.filter((p) => {
@@ -339,6 +298,20 @@ const s = StyleSheet.create({
     alignItems: 'center',
     paddingHorizontal: 20, marginTop: 20, marginBottom: 10,
   },
+  customProgCard: {
+    flexDirection: 'row', alignItems: 'center',
+    backgroundColor: '#F0FDF4', borderRadius: 14,
+    borderWidth: 1.5, borderColor: '#A7F3D0',
+    marginHorizontal: 20, marginBottom: 10, padding: 14,
+  },
+  customProgIcon: {
+    width: 42, height: 42, borderRadius: 12,
+    backgroundColor: '#D1FAE5', alignItems: 'center', justifyContent: 'center',
+  },
+  customProgTitle: { fontSize: 14, fontWeight: '700', color: '#111827' },
+  customProgSub:   { fontSize: 12, color: '#6B7280', marginTop: 2 },
+  customBadge:     { backgroundColor: '#D1FAE5', borderRadius: 999, paddingHorizontal: 7, paddingVertical: 2, marginLeft: 6 },
+  customBadgeTxt:  { fontSize: 10, fontWeight: '700', color: '#065F46' },
   sectionTitle: { fontSize: 17, fontWeight: 'bold', color: '#111827' },
   linkGreen:    { fontSize: 13, color: colors.primary, fontWeight: '600' },
   sectionDesc:  {

@@ -19,6 +19,8 @@ export const KEYS = {
   PROFILE_QUEUE: 'profile_queue',
   PLAN_QUEUE:    'plan_queue',
   LAST_SYNC:     'last_sync',
+  WEEKLY_PROGRESS: 'weekly_progress',
+  CUSTOM_PROGRAMS: 'custom_programs', // program buatan user untuk rekomendasi
   // Global (tidak per-user)
   ONBOARDING:    '@fittracker_onboarding_done',
 };
@@ -161,4 +163,38 @@ export async function setLastSync(userId) {
   const iso = new Date().toISOString();
   await AsyncStorage.setItem(userKey(userId, KEYS.LAST_SYNC), iso);
   return iso;
+}
+
+// ── Cached credentials untuk offline login ───────────────────────────────────
+// Menyimpan hash password agar user bisa login saat server mati.
+// Hanya email + hash bcrypt yang disimpan, bukan password plaintext.
+const CACHED_CREDS_KEY = '@fittracker_cached_creds';
+
+export async function saveCachedCredentials(email, passwordHash, user, token) {
+  await AsyncStorage.setItem(CACHED_CREDS_KEY, JSON.stringify({
+    email:        email.toLowerCase().trim(),
+    passwordHash,
+    user,
+    token,
+    savedAt: new Date().toISOString(),
+  }));
+}
+
+export async function getCachedCredentials() {
+  try {
+    const s = await AsyncStorage.getItem(CACHED_CREDS_KEY);
+    return s ? JSON.parse(s) : null;
+  } catch { return null; }
+}
+
+export async function clearCachedCredentials() {
+  await AsyncStorage.removeItem(CACHED_CREDS_KEY);
+}
+
+// ── Onboarding flag ───────────────────────────────────────────────────────────
+export async function isOnboardingDone() {
+  return (await AsyncStorage.getItem(KEYS.ONBOARDING)) === 'true';
+}
+export async function markOnboardingDone() {
+  await AsyncStorage.setItem(KEYS.ONBOARDING, 'true');
 }

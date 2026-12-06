@@ -594,6 +594,43 @@ app.delete('/logs/:id', authMiddleware, async (req, res) => {
 // ===========================================================================
 // DASHBOARD / STATISTIK
 // ===========================================================================
+// PROGRAM CATALOG
+// ===========================================================================
+
+// GET /programs -> daftar semua program bawaan
+app.get('/programs', authMiddleware, async (req, res) => {
+  try {
+    const [rows] = await pool.query(
+      'SELECT * FROM programs ORDER BY id_program ASC'
+    );
+    return res.json({ programs: rows });
+  } catch (error) {
+    console.error('❌ Error GET /programs:', error.message);
+    return res.status(500).json({ pesan: 'Terjadi kesalahan pada server.' });
+  }
+});
+
+// GET /programs/:id -> detail program + daftar gerakan
+app.get('/programs/:id', authMiddleware, async (req, res) => {
+  try {
+    const [progs] = await pool.query(
+      'SELECT * FROM programs WHERE id_program = ?', [req.params.id]
+    );
+    if (progs.length === 0) {
+      return res.status(404).json({ pesan: 'Program tidak ditemukan.' });
+    }
+    const [exercises] = await pool.query(
+      'SELECT * FROM program_exercises WHERE id_program = ? ORDER BY urutan ASC',
+      [req.params.id]
+    );
+    return res.json({ program: progs[0], exercises });
+  } catch (error) {
+    console.error('❌ Error GET /programs/:id:', error.message);
+    return res.status(500).json({ pesan: 'Terjadi kesalahan pada server.' });
+  }
+});
+
+// ===========================================================================
 
 // GET /stats -> ringkasan aktivitas user untuk dashboard
 app.get('/stats', authMiddleware, async (req, res) => {

@@ -55,14 +55,13 @@ export default function OnboardingScreen() {
     }
     setLoading(true);
     try {
-      // Peta nilai tujuan dari onboarding ke nilai yang diterima backend
       const tujuanMap = {
         menurunkan_berat_badan: 'menurunkan_berat',
         membentuk_otot:         'menambah_massa',
         menjaga_kebugaran:      'menjaga_kebugaran',
       };
 
-      // Simpan ke backend (dan cache lokal per-user via saveProfile)
+      // Simpan ke AsyncStorage lokal — tidak butuh internet
       await saveProfile(userId, {
         usia:   Number(usia),
         tinggi: Number(tinggi),
@@ -73,11 +72,12 @@ export default function OnboardingScreen() {
       // Tandai onboarding selesai
       await AsyncStorage.setItem(KEYS.ONBOARDING, 'true');
 
-      setLoading(false);
       router.replace('/home');
     } catch (error) {
+      // saveProfile sudah offline-first, error ini hanya untuk kasus ekstrem
+      Alert.alert('Gagal', 'Tidak dapat menyimpan data fisik. Coba lagi.');
+    } finally {
       setLoading(false);
-      Alert.alert('Gagal', 'Terjadi kesalahan saat menyimpan data. Pastikan terhubung ke internet.');
     }
   }
 

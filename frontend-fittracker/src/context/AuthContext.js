@@ -1,195 +1,174 @@
 /**
- * AuthContext.js
+ * AuthContext.js — Hybrid (Server utama, offline fallback)
  *
- * - Semua data cache di-scope per userId (mencegah bocor antar akun).
- * - Saat login: refresh profil terbaru dari backend, overwrite cache lokal.
- * - Saat logout: bersihkan cache milik user ini, reset state.
- * - isOnline: deteksi koneksi ke server backend (bukan cek Wi-Fi).
- * - lastSync: timestamp sinkronisasi terakhir per user.
+ * Register & Login: coba server dulu.
+ * Kalau server mati → fallback ke AsyncStorage lokal.
+ * Komunitas tetap butuh server.
  */
 
-import { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
-import { AppState } from 'react-native';
+import { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { api } from '../api';
 import {
-  getToken, getUser, setToken, setUser, clearAuth,
-  getLastSync, setLastSync, clearUserCache,
-  getOfflineQueue, getWeightQueue, getProfileQueue, getPlanQueue,
+  getToken, getUser, setToken, setUser, clearAuth, clearUserCache,
 } from '../storage';
-import { syncOfflineQueue, refreshProfileFromBackend } from '../localStore';
-import { checkServerReachable } from '../networkChecker';
+import { isOnboardingDone, markOnboardingDone } from '../storage';
 
 const AuthContext = createContext(null);
 
+// ── Storage key untuk user lokal (offline fallback) ───────────────────────────
+const LOCAL_USERS_KEY = '@fittracker_local_users';
+
+function simpleHash(str) {
+  let h = 0;
+  for (let i = 0; i < str.length; i++) {
+    h = ((h << 5) - h) + str.charCodeAt(i);
+    h = h & h;
+  }
+  return String(Math.abs(h));
+}
+
+async function getLocalUsers() {
+  try { return JSON.parse(await AsyncStorage.getItem(LOCAL_USERS_KEY) || '[]'); }
+  catch { return []; }
+}
+async function saveLocalUsers(users) {
+  await AsyncStorage.setItem(LOCAL_USERS_KEY, JSON.stringify(users));
+}
+function localToken(id) { return `local_${id}_${Date.now()}`; }
+
+// ── Bersihkan akun lokal yang emailnya sudah ada di server ────────────────────
+async function removeLocalUser(email) {
+  const users = await getLocalUsers();
+  await saveLocalUsers(users.filter(u => u.email !== email.toLowerCase().trim()));
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
 export function AuthProvider({ children }) {
-  const [token,       setTok]           = useState(null);
-  const [user,        setUsr]           = useState(null);
-  const [loading,     setLoading]       = useState(true);
-  const [isOnline,    setIsOnline]      = useState(false);
-  const [lastSync,    setLastSyncState] = useState(null);
-  const [isSyncing,   setIsSyncing]     = useState(false);
-  const [pendingCount,setPendingCount]  = useState(0);
+  const [token,          setTok]             = useState(null);
+  const [user,           setUsr]             = useState(null);
+  const [loading,        setLoading]         = useState(true);
+  const [needsOnboarding,setNeedsOnboarding] = useState(false);
 
-  const checkingRef = useRef(false);
-
-  // ── Hitung jumlah item di semua antrian offline milik user ───────────────
-  async function countPending(userId) {
-    if (!userId) return 0;
-    try {
-      const [q1, q2, q3, q4] = await Promise.all([
-        getOfflineQueue(userId),
-        getWeightQueue(userId),
-        getProfileQueue(userId),
-        getPlanQueue(userId),
-      ]);
-      return q1.length + q2.length + (q3 ? 1 : 0) + q4.length;
-    } catch { return 0; }
-  }
-
-  // ── Helper: jalankan sync untuk userId tertentu ──────────────────────────
-  async function runSync(userId) {
-    if (!userId) return 0;
-    setIsSyncing(true);
-    try {
-      const synced = await syncOfflineQueue(userId);
-      if (synced > 0) {
-        const ts = await setLastSync(userId);
-        setLastSyncState(ts);
-        console.log(`[AuthContext] Sync selesai: ${synced} item (user ${userId}).`);
-      }
-      // Perbarui pending count setelah sync
-      const remaining = await countPending(userId);
-      setPendingCount(remaining);
-      return synced;
-    } catch { return 0; }
-    finally { setIsSyncing(false); }
-  }
-
-  // ── Refresh pending count (dipanggil setelah simpan data) ────────────────
-  const refreshPendingCount = useCallback(async () => {
-    if (!user?.id_user) return;
-    const count = await countPending(user.id_user);
-    setPendingCount(count);
-  }, [user]);
-
-  // ── Startup: muat sesi tersimpan ─────────────────────────────────────────
   useEffect(() => {
     (async () => {
       const [t, u] = await Promise.all([getToken(), getUser()]);
       setTok(t);
       setUsr(u);
-
-      // Muat lastSync milik user ini
-      if (u?.id_user) {
-        const ls = await getLastSync(u.id_user);
-        setLastSyncState(ls);
-        const count = await countPending(u.id_user);
-        setPendingCount(count);
-      }
+      if (t && u) setNeedsOnboarding(!(await isOnboardingDone()));
       setLoading(false);
-
-      // Cek koneksi + sync saat startup
-      const online = await checkServerReachable();
-      setIsOnline(online);
-      if (online && t && u?.id_user) {
-        await runSync(u.id_user);
-      }
     })();
-  }, []);
-
-  // ── Pantau AppState (foreground) ─────────────────────────────────────────
-  useEffect(() => {
-    const sub = AppState.addEventListener('change', async (state) => {
-      if (state !== 'active') return;
-      const online = await checkServerReachable();
-      const wasOffline = !isOnline;
-      setIsOnline(online);
-      if (online && wasOffline && token && user?.id_user) {
-        await runSync(user.id_user);
-      }
-    });
-    return () => sub.remove();
-  }, [token, user, isOnline]);
-
-  // ── Login ─────────────────────────────────────────────────────────────────
-  const login = useCallback(async (email, password) => {
-    const res = await api.login({ email, password });
-    await setToken(res.token);
-    await setUser(res.user);
-    setTok(res.token);
-    setUsr(res.user);
-    setIsOnline(true);
-
-    const userId = res.user?.id_user;
-
-    // Ambil & overwrite cache profil dengan data terbaru dari backend
-    if (userId) {
-      refreshProfileFromBackend(userId).catch(() => {});
-      // Muat lastSync + pending count milik user ini
-      const ls = await getLastSync(userId);
-      setLastSyncState(ls);
-      const count = await countPending(userId);
-      setPendingCount(count);
-      // Sync antrian yang tersisa
-      runSync(userId).then(async () => {
-        const updated = await getLastSync(userId);
-        setLastSyncState(updated);
-        const remaining = await countPending(userId);
-        setPendingCount(remaining);
-      });
-    }
-
-    return res.user;
   }, []);
 
   // ── Register ──────────────────────────────────────────────────────────────
   const register = useCallback(async (nama_lengkap, email, password) => {
-    const res = await api.register({ nama_lengkap, email, password });
-    await setToken(res.token);
-    await setUser(res.user);
-    setTok(res.token);
-    setUsr(res.user);
-    setIsOnline(true);
-    return res.user;
+    const normalEmail = email.toLowerCase().trim();
+
+    // Validasi dasar
+    if (!nama_lengkap?.trim() || nama_lengkap.trim().length < 2)
+      throw new Error('Nama lengkap minimal 2 karakter.');
+    if (!normalEmail.includes('@'))
+      throw new Error('Format email tidak valid.');
+    if (password.length < 6)
+      throw new Error('Kata sandi minimal 6 karakter.');
+
+    // ── Coba server dulu ──────────────────────────────────────────────────
+    try {
+      const res = await api.register({ nama_lengkap: nama_lengkap.trim(), email: normalEmail, password });
+      await setToken(res.token);
+      await setUser(res.user);
+      setTok(res.token);
+      setUsr(res.user);
+      // Hapus akun lokal dengan email sama jika ada
+      await removeLocalUser(normalEmail);
+      setNeedsOnboarding(true);
+      return res.user;
+    } catch (serverErr) {
+      // Kalau bukan network error, lempar langsung (mis. email sudah terdaftar)
+      if (!serverErr.isNetwork && !serverErr.isTimeout) throw serverErr;
+    }
+
+    // ── Fallback: simpan lokal jika server mati ───────────────────────────
+    const users = await getLocalUsers();
+    if (users.find(u => u.email === normalEmail))
+      throw new Error('Email sudah terdaftar. Silakan login.');
+
+    const newUser = {
+      id_user:      Date.now(),
+      nama_lengkap: nama_lengkap.trim(),
+      email:        normalEmail,
+      passwordHash: simpleHash(password),
+      created_at:   new Date().toISOString(),
+      _isLocal:     true,
+    };
+    users.push(newUser);
+    await saveLocalUsers(users);
+
+    const { passwordHash, ...safeUser } = newUser;
+    const tok = localToken(newUser.id_user);
+    await setToken(tok);
+    await setUser(safeUser);
+    setTok(tok);
+    setUsr(safeUser);
+    setNeedsOnboarding(true);
+    return safeUser;
+  }, []);
+
+  // ── Login ─────────────────────────────────────────────────────────────────
+  const login = useCallback(async (email, password) => {
+    const normalEmail = email.toLowerCase().trim();
+
+    // ── Coba server dulu ──────────────────────────────────────────────────
+    try {
+      const res = await api.login({ email: normalEmail, password });
+      await setToken(res.token);
+      await setUser(res.user);
+      setTok(res.token);
+      setUsr(res.user);
+      // Hapus akun lokal dengan email sama (sudah ada di server)
+      await removeLocalUser(normalEmail);
+      setNeedsOnboarding(!(await isOnboardingDone()));
+      return res.user;
+    } catch (serverErr) {
+      if (!serverErr.isNetwork && !serverErr.isTimeout) throw serverErr;
+    }
+
+    // ── Fallback: cek akun lokal jika server mati ─────────────────────────
+    const users = await getLocalUsers();
+    const found = users.find(u => u.email === normalEmail);
+    if (!found) throw new Error('Email tidak ditemukan. Daftar terlebih dahulu atau aktifkan koneksi ke server.');
+    if (found.passwordHash !== simpleHash(password)) throw new Error('Kata sandi salah.');
+
+    const { passwordHash, ...safeUser } = found;
+    const tok = localToken(found.id_user);
+    await setToken(tok);
+    await setUser(safeUser);
+    setTok(tok);
+    setUsr(safeUser);
+    setNeedsOnboarding(!(await isOnboardingDone()));
+    return safeUser;
+  }, []);
+
+  // ── Onboarding ────────────────────────────────────────────────────────────
+  const completeOnboarding = useCallback(async () => {
+    await markOnboardingDone();
+    setNeedsOnboarding(false);
   }, []);
 
   // ── Logout ────────────────────────────────────────────────────────────────
   const logout = useCallback(async () => {
     const userId = user?.id_user;
     await clearAuth();
-    if (userId) await clearUserCache(userId);
+    if (userId) await clearUserCache(userId).catch(() => {});
     setTok(null);
     setUsr(null);
-    setLastSyncState(null);
-    setPendingCount(0);
+    setNeedsOnboarding(false);
   }, [user]);
-
-  // ── Trigger sync manual ───────────────────────────────────────────────────
-  const triggerSync = useCallback(async () => {
-    if (!token || !user?.id_user) return false;
-    const online = await checkServerReachable();
-    setIsOnline(online);
-    if (!online) return false;
-    try {
-      const synced = await runSync(user.id_user);
-      const updated = await getLastSync(user.id_user);
-      setLastSyncState(updated);
-      const remaining = await countPending(user.id_user);
-      setPendingCount(remaining);
-      return synced;
-    } catch { return false; }
-  }, [token, user]);
 
   return (
     <AuthContext.Provider value={{
-      token, user, loading,
-      login, register, logout,
-      isOnline,
-      isSyncing,
-      pendingCount,
-      triggerSync,
-      refreshPendingCount,
-      lastSync,
+      token, user, loading, needsOnboarding,
+      login, register, logout, completeOnboarding,
     }}>
       {children}
     </AuthContext.Provider>
