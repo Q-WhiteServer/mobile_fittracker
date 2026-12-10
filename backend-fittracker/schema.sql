@@ -32,6 +32,8 @@ DROP TABLE IF EXISTS `groups`;
 DROP TABLE IF EXISTS weight_logs;
 DROP TABLE IF EXISTS user_settings;
 DROP TABLE IF EXISTS user_profiles;
+DROP TABLE IF EXISTS program_exercises;
+DROP TABLE IF EXISTS programs;
 DROP TABLE IF EXISTS exercises;
 DROP TABLE IF EXISTS users;
 SET FOREIGN_KEY_CHECKS = 1;
@@ -217,6 +219,30 @@ CREATE TABLE IF NOT EXISTS group_messages (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ===========================================================================
+-- Program Catalog — program bawaan (ditampilkan di /program/all dan home)
+-- ===========================================================================
+CREATE TABLE IF NOT EXISTS programs (
+  id_program   INT AUTO_INCREMENT PRIMARY KEY,
+  judul        VARCHAR(150) NOT NULL,
+  deskripsi    TEXT DEFAULT NULL,
+  kategori     VARCHAR(50)  DEFAULT NULL,
+  durasi       VARCHAR(20)  DEFAULT NULL,   -- label tampilan, mis. "20 menit"
+  level        VARCHAR(20)  DEFAULT NULL,   -- mis. "Pemula"
+  created_at   TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS program_exercises (
+  id_pe        INT AUTO_INCREMENT PRIMARY KEY,
+  id_program   INT NOT NULL,
+  nama_gerakan VARCHAR(150) NOT NULL,
+  reps         INT DEFAULT 0,
+  durasi       INT DEFAULT 0,              -- detik; 0 = berbasis reps
+  urutan       INT DEFAULT 0,
+  CONSTRAINT fk_pe_program FOREIGN KEY (id_program)
+    REFERENCES programs(id_program) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ===========================================================================
 -- SEED DATA: Katalog latihan (US-03/US-06)
 -- Memberikan data awal agar aplikasi dapat dipakai segera (juga mendukung mode
 -- offline setelah data di-cache di perangkat).
@@ -236,3 +262,25 @@ INSERT INTO exercises (nama_gerakan, kategori, level_kesulitan, durasi, deskrips
 ('Side Plank',         'Core',      'Lanjutan',  30,  'Variasi plank samping untuk core & keseimbangan.', 'Berbaring menyamping, angkat pinggul disangga satu lengan, jaga tubuh lurus, tahan. Bergantian sisi.', NULL),
 ('Peregangan Dinamis', 'Peregangan','Pemula',    60,  'Peregangan dinamis untuk pemanasan.', 'Lakukan gerakan peregangan ringan secara dinamis (ayunan lengan, putar pinggul) sebelum latihan utama.', NULL),
 ('Bicycle Crunch',    'Core',      'Menengah',  30,  'Latihan perut menyatu gerakan sepeda.', 'Berbaring telentang, gerakkan kaki seperti mengayun sepeda sambil menempelkan siku ke lutut berlawanan secara bergantian.', NULL);
+
+-- ===========================================================================
+-- SEED DATA: Program Catalog (ditampilkan di halaman home & /program/all)
+-- ===========================================================================
+INSERT INTO programs (judul, deskripsi, kategori, durasi, level) VALUES
+('Kuat dari Rumah',   'Program kekuatan seluruh tubuh tanpa alat, cocok untuk pemula.', 'Kekuatan',  '20 menit', 'Pemula'),
+('Kardio Tanpa Alat', 'Bakar kalori dengan gerakan kardio intens tanpa peralatan gym.',  'Kardio',    '15 menit', 'Menengah');
+
+-- Gerakan untuk program 1: Kuat dari Rumah
+INSERT INTO program_exercises (id_program, nama_gerakan, reps, durasi, urutan) VALUES
+(1, 'Push Up',      12, 0,  1),
+(1, 'Squat',        15, 0,  2),
+(1, 'Lunges',       10, 0,  3),
+(1, 'Plank',         0, 30, 4),
+(1, 'Glute Bridge', 12, 0,  5);
+
+-- Gerakan untuk program 2: Kardio Tanpa Alat
+INSERT INTO program_exercises (id_program, nama_gerakan, reps, durasi, urutan) VALUES
+(2, 'Jumping Jack',    0, 60, 1),
+(2, 'High Knees',      0, 30, 2),
+(2, 'Mountain Climber',0, 45, 3),
+(2, 'Burpee',         10,  0, 4);

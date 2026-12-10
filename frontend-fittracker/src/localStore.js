@@ -62,25 +62,53 @@ export async function saveProfile(userId, profile) {
   // Simpan lokal dulu — selalu berhasil
   await setJSON(userKey(userId, KEYS.PROFILE), profile);
 
+  // Jika ada berat, simpan juga ke cache weight_logs lokal hari ini
+  if (profile.berat) {
+    const tanggal = new Date().toISOString().slice(0, 10);
+    const beratNum = Number(profile.berat);
+    if (!isNaN(beratNum) && beratNum > 0) {
+      const weights = (await getJSON(userKey(userId, KEYS.WEIGHTS))) || [];
+      const idx = weights.findIndex((w) => w.tanggal === tanggal);
+      const entry = { berat: beratNum, tanggal, catatan: null, _synced: false };
+      if (idx !== -1) weights[idx] = entry;
+      else weights.push(entry);
+      weights.sort((a, b) => a.tanggal.localeCompare(b.tanggal));
+      await setJSON(userKey(userId, KEYS.WEIGHTS), weights);
+    }
+  }
+
   // Coba kirim ke backend (PUT /profile → ON DUPLICATE KEY UPDATE di DB)
   try {
     await withTimeout(api.saveProfile(profile));
-    // Jika ada berat baru, sinkronkan ke weight_logs
+    // Jika ada berat baru, sinkronkan ke weight_logs di DB
     if (profile.berat) {
       const tanggal = new Date().toISOString().slice(0, 10);
-      withTimeout(api.logWeight({ berat: Number(profile.berat), tanggal })).catch((we) => {
-        console.warn('[localStore] Sync weight_logs gagal:', we.message);
-      });
+      const beratNum = Number(profile.berat);
+      try {
+        await withTimeout(api.logWeight({ berat: beratNum, tanggal }));
+        // Tandai sebagai synced di cache lokal
+        const weights = (await getJSON(userKey(userId, KEYS.WEIGHTS))) || [];
+        const idx = weights.findIndex((w) => w.tanggal === tanggal);
+        if (idx !== -1) { weights[idx]._synced = true; await setJSON(userKey(userId, KEYS.WEIGHTS), weights); }
+      } catch (we) {
+        // Gagal sync weight — masukkan ke antrian terpisah
+        await addToWeightQueue(userId, { berat: beratNum, tanggal, catatan: null });
+        console.warn('[localStore] Sync weight_logs via profil gagal, masuk antrian:', we.message);
+      }
     }
   } catch (err) {
-    // Log error asli agar mudah di-debug
     const statusInfo = err.isNetwork ? '(Network/timeout)' : `(HTTP error)`;
     console.warn(
       `[localStore] saveProfile gagal ${statusInfo}: ${err.message}`,
       '\nPayload yang dikirim:', JSON.stringify(profile)
     );
-    // Masukkan ke antrian offline agar dikirim saat koneksi kembali
+    // Masukkan profil ke antrian offline
     await setProfileQueue(userId, profile);
+    // Jika ada berat, masukkan juga ke weight antrian agar terkirim saat online
+    if (profile.berat) {
+      const tanggal = new Date().toISOString().slice(0, 10);
+      await addToWeightQueue(userId, { berat: Number(profile.berat), tanggal, catatan: null });
+    }
     // Re-throw agar caller (handleSave) bisa bereaksi
     throw err;
   }
@@ -307,6 +335,92 @@ export async function saveWeight(userId, berat, tanggal, catatan = null) {
 }
 
 // ===========================================================================
+// AUTO-WEIGHT — hitung & simpan progres berat otomatis dari aktivitas latihan
+// ===========================================================================
+
+/**
+ * computeAutoWeight(userId)
+ * Dipanggil setelah setiap sesi selesai (timer.js) dan saat laporan dibuka (reports.js).
+ * Menghitung berat estimasi berdasarkan profil, tujuan, sesi harian, dan target mingguan.
+ * Menyimpan hasilnya ke weight_logs hanya jika nilai baru berbeda dari hari ini.
+ */
+export async function computeAutoWeight(userId) {
+  if (!userId) return null;
+  try {
+    const profile = await getProfile(userId);
+    if (!profile?.berat) return null;
+
+    const beratAwal = Number(profile.berat);
+    if (isNaN(beratAwal) || beratAwal <= 0) return null;
+    const tujuan = profile.tujuan || 'menjaga_kebugaran';
+
+    const today = new Date().toISOString().slice(0, 10);
+    const logs = await getLogs(userId);
+    const sesiHariIni = logs.filter((l) => (l.tanggal || '').slice(0, 10) === today).length;
+
+    const prog = await getWeeklyProgress(userId);
+    const weeklyDone = (prog?.done || []).length;
+    const allWeeklyDone = weeklyDone >= 4;
+
+    // Delta per sesi dan bonus saat target mingguan tercapai
+    let deltaPerSesi = 0;
+    let deltaMingguanBonus = 0;
+    if (tujuan === 'menurunkan_berat') {
+      deltaPerSesi      = -0.05;
+      deltaMingguanBonus = allWeeklyDone ? -0.3 : 0;
+    } else if (tujuan === 'menambah_massa' || tujuan === 'meningkatkan_kekuatan') {
+      deltaPerSesi      = +0.05;
+      deltaMingguanBonus = allWeeklyDone ? +0.3 : 0;
+    }
+    // menjaga_kebugaran → delta = 0, berat tetap stabil
+
+    const cached = await getCachedWeights(userId);
+    const lastEntry = cached.length > 0 ? cached[cached.length - 1] : null;
+    const beratBaseline = lastEntry ? Number(lastEntry.berat) : beratAwal;
+
+    // Bonus mingguan hanya dihitung sekali (tandai dengan _weeklyBonus)
+    const bonusAlreadyApplied = cached.some((w) => w._weeklyBonus === true);
+    const bonusToday = allWeeklyDone && !bonusAlreadyApplied ? deltaMingguanBonus : 0;
+    const deltaHariIni = (sesiHariIni * deltaPerSesi) + bonusToday;
+
+    if (Math.abs(deltaHariIni) < 0.01 && !bonusToday) return null;
+
+    const beratBaru = Math.max(20, Math.min(500,
+      Math.round((beratBaseline + deltaHariIni) * 10) / 10
+    ));
+
+    // Hindari save ulang jika nilai hari ini sudah sama
+    const entryHariIni = cached.find((w) => (w.tanggal || '').slice(0, 10) === today);
+    if (entryHariIni && Math.abs(Number(entryHariIni.berat) - beratBaru) < 0.01) {
+      return { berat: beratBaru, tanggal: today };
+    }
+
+    const catatan = allWeeklyDone && bonusToday
+      ? '🎉 Target mingguan tercapai!'
+      : `Sesi latihan: ${sesiHariIni}`;
+    await saveWeight(userId, beratBaru, today, catatan);
+
+    // Tandai bonus mingguan sudah dipakai
+    if (bonusToday) {
+      const updatedW = await getCachedWeights(userId);
+      const idx = updatedW.findIndex((w) => (w.tanggal || '').slice(0, 10) === today);
+      if (idx !== -1) {
+        updatedW[idx]._weeklyBonus = true;
+        await setJSON(userKey(userId, KEYS.WEIGHTS), updatedW);
+      }
+    }
+
+    // Update berat terkini di profil lokal agar konsisten
+    await setJSON(userKey(userId, KEYS.PROFILE), { ...profile, berat: beratBaru });
+
+    return { berat: beratBaru, tanggal: today };
+  } catch (err) {
+    console.warn('[localStore] computeAutoWeight gagal:', err?.message);
+    return null;
+  }
+}
+
+// ===========================================================================
 // STATISTIK DASHBOARD — dihitung dari data lokal
 // ===========================================================================
 export async function getStats(userId) {
@@ -426,6 +540,20 @@ export async function syncOfflineQueue(userId) {
       await withTimeout(api.saveProfile(payload));
       await clearProfileQueue(userId);
       synced++;
+      // Jika profil antrian memiliki berat, sync ke weight_logs juga
+      if (payload.berat) {
+        const tanggal = new Date().toISOString().slice(0, 10);
+        try {
+          await withTimeout(api.logWeight({ berat: Number(payload.berat), tanggal }));
+          // Tandai weight cache sebagai synced
+          const ws = await getCachedWeights(userId);
+          const idx = ws.findIndex((w) => w.tanggal === tanggal);
+          if (idx !== -1) { ws[idx]._synced = true; await setJSON(userKey(userId, KEYS.WEIGHTS), ws); }
+        } catch {
+          // Gagal sync weight — tambah ke weight antrian agar dicoba lagi
+          await addToWeightQueue(userId, { berat: Number(payload.berat), tanggal, catatan: null });
+        }
+      }
     } catch {}
   }
 

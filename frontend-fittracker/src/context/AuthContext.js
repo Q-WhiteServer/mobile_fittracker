@@ -6,7 +6,7 @@
  * Komunitas tetap butuh server.
  */
 
-import { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { api } from '../api';
 import {
@@ -43,12 +43,36 @@ async function removeLocalUser(email) {
   await saveLocalUsers(users.filter(u => u.email !== email.toLowerCase().trim()));
 }
 
+// ── Ping server: kembalikan true jika backend merespons ──────────────────────
+async function pingServer() {
+  try {
+    const BASE_URL = process.env.EXPO_PUBLIC_API_URL;
+    if (!BASE_URL) return false;
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 4000);
+    const res = await fetch(`${BASE_URL}/`, { signal: controller.signal });
+    clearTimeout(timeoutId);
+    return res.ok || res.status < 500;
+  } catch {
+    return false;
+  }
+}
+
 // ═══════════════════════════════════════════════════════════════════════════════
 export function AuthProvider({ children }) {
   const [token,          setTok]             = useState(null);
   const [user,           setUsr]             = useState(null);
   const [loading,        setLoading]         = useState(true);
   const [needsOnboarding,setNeedsOnboarding] = useState(false);
+  const [isOnline,       setIsOnline]        = useState(false);
+  const pingIntervalRef = useRef(null);
+
+  // ── Cek koneksi server secara periodik ───────────────────────────────────
+  const checkOnline = useCallback(async () => {
+    const online = await pingServer();
+    setIsOnline(online);
+    return online;
+  }, []);
 
   useEffect(() => {
     (async () => {
@@ -58,7 +82,14 @@ export function AuthProvider({ children }) {
       if (t && u) setNeedsOnboarding(!(await isOnboardingDone()));
       setLoading(false);
     })();
-  }, []);
+
+    // Cek koneksi saat mount, lalu polling tiap 10 detik
+    checkOnline();
+    pingIntervalRef.current = setInterval(checkOnline, 10000);
+    return () => {
+      if (pingIntervalRef.current) clearInterval(pingIntervalRef.current);
+    };
+  }, [checkOnline]);
 
   // ── Register ──────────────────────────────────────────────────────────────
   const register = useCallback(async (nama_lengkap, email, password) => {
@@ -168,6 +199,7 @@ export function AuthProvider({ children }) {
   return (
     <AuthContext.Provider value={{
       token, user, loading, needsOnboarding,
+      isOnline, checkOnline,
       login, register, logout, completeOnboarding,
     }}>
       {children}

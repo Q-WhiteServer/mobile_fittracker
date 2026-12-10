@@ -7,6 +7,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import { api } from '../../api';
+import { getCachedGroups, cacheGroups } from '../../localStore';
 import { getCommunityEnabled } from '../../storage';
 import { sendCommunityNotification } from '../../notifications';
 import { useAuth } from '../../context/AuthContext';
@@ -35,7 +36,8 @@ function initials(name) {
 }
 
 export default function GroupSearchScreen() {
-  const { isOnline } = useAuth();
+  const { isOnline, user } = useAuth();
+  const userId = user?.id_user;
 
   const [query,    setQuery]    = useState('');
   const [kategori, setKategori] = useState('Semua');
@@ -75,14 +77,36 @@ export default function GroupSearchScreen() {
     try {
       await api.joinGroup(id_group);
 
-      // Update state lokal langsung (optimistik)
+      // Update state lokal langsung (optimistik) — cast sudah_gabung ke boolean
       setGroups((prev) =>
         prev.map((g) =>
           g.id_group === id_group
-            ? { ...g, sudah_gabung: 1, jumlah_anggota: (g.jumlah_anggota || 0) + 1 }
+            ? { ...g, sudah_gabung: true, jumlah_anggota: (g.jumlah_anggota || 0) + 1 }
             : g
         )
       );
+
+      // Perbarui cache per-userId agar groups.js langsung menampilkan grup ini
+      if (userId) {
+        try {
+          const cached = await getCachedGroups(userId);
+          const idx = cached.findIndex((g) => String(g.id_group) === String(id_group));
+          const groupInSearch = groups.find((g) => g.id_group === id_group);
+          const updatedEntry = {
+            ...(groupInSearch || {}),
+            id_group,
+            sudah_gabung:   true,
+            peran_saya:     'anggota',
+            jumlah_anggota: (groupInSearch?.jumlah_anggota || 0) + 1,
+          };
+          if (idx !== -1) {
+            cached[idx] = { ...cached[idx], ...updatedEntry };
+          } else {
+            cached.unshift(updatedEntry);
+          }
+          await cacheGroups(userId, cached);
+        } catch {}
+      }
 
       // Navigasi ke chat setelah bergabung
       router.push({
@@ -91,7 +115,7 @@ export default function GroupSearchScreen() {
       });
 
       // Notifikasi komunitas (best-effort)
-      const enabled = await getCommunityEnabled();
+      const enabled = await getCommunityEnabled(userId);
       if (enabled) sendCommunityNotification('join', nama_group).catch(() => {});
 
     } catch {

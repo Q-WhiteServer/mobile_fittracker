@@ -21,7 +21,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useFocusEffect, router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../context/AuthContext';
-import { markProgramDone, createLog } from '../localStore';
+import { markProgramDone, createLog, computeAutoWeight } from '../localStore';
 
 // ── Mapping nama gerakan → aset GIF/PNG ──────────────────────────────────────
 const EXERCISE_ASSETS = {
@@ -251,29 +251,40 @@ export default function TimerScreen() {
     );
     setLog(updated);
 
-    // Simpan ke AsyncStorage
-    try {
-      await AsyncStorage.setItem(
-        `@fittracker_circuit_${Date.now()}`,
-        JSON.stringify({
-          nama: exercises[eIdx]?.nama,
-          round: curRound, gerakan: eIdx + 1,
-          reps: inputReps, beban: inputBeban,
-          savedAt: new Date().toISOString(),
-        })
-      );
-    } catch { /* offline aman */ }
+    // Simpan log latihan ke AsyncStorage lokal + kirim ke backend
+    if (uid) {
+      try {
+        const ex = exercises[eIdx] || {};
+        await createLog(uid, {
+          id_exercise:  ex.id_exercise  || null,
+          nama_gerakan: ex.nama         || ex.nama_gerakan || null,
+          kategori:     ex.kategori     || null,
+          jumlah_set:   curRound,                            // set ke-N (putaran saat ini)
+          reps:         Number(inputReps)  || Number(ex.reps) || 0,
+          beban:        Number(inputBeban) || 0,
+          durasi:       Number(ex.durasi)  || 0,
+          catatan:      `Putaran ${curRound} dari ${totalRound}`,
+          tanggal:      new Date().toISOString().slice(0, 10),
+        });
+      } catch (err) {
+        // Gagal simpan log — tidak blokir alur latihan, cukup warn
+        console.warn('[Timer] Gagal simpan log latihan:', err?.message);
+      }
+    }
 
     // Cari gerakan berikutnya yang belum disimpan
     let nextRound = curRound, nextEx = eIdx + 1;
     if (nextEx >= exercises.length) { nextRound += 1; nextEx = 0; }
 
     if (nextRound > totalRound) {
-      // Semua selesai — tandai program done untuk target mingguan
+      // Semua gerakan selesai — tandai program done untuk target mingguan
       const programId = params.program_id;
       if (programId && uid) {
         try { await markProgramDone(uid, programId); } catch { /* abaikan */ }
       }
+      // Hitung & simpan progres berat otomatis berdasarkan tujuan + sesi selesai
+      try { await computeAutoWeight(uid); } catch { /* abaikan */ }
+
       Alert.alert('Selesai! 🎉', `${totalRound} putaran × ${exercises.length} gerakan tuntas!\n\nTarget mingguan diperbarui.`, [
         { text: 'Kembali', onPress: () => router.back() },
       ]);

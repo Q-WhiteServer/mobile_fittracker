@@ -667,13 +667,16 @@ app.get('/groups', authMiddleware, async (req, res) => {
   try {
     const kategori = str(req.query.kategori);
     const q = str(req.query.q);
-    let sql = `SELECT g.*, u.nama_lengkap AS pembuat,
+    let sql = `SELECT g.*,
+        u.nama_lengkap AS pembuat,
         (SELECT COUNT(*) FROM group_members gm WHERE gm.id_group = g.id_group) AS jumlah_anggota,
-        EXISTS(SELECT 1 FROM group_members gm WHERE gm.id_group = g.id_group AND gm.id_user = ?) AS sudah_gabung
+        (SELECT COUNT(*) > 0 FROM group_members gm WHERE gm.id_group = g.id_group AND gm.id_user = ?) AS sudah_gabung,
+        (SELECT gm.peran FROM group_members gm WHERE gm.id_group = g.id_group AND gm.id_user = ? LIMIT 1) AS peran_saya
        FROM \`groups\` g
        JOIN users u ON u.id_user = g.id_pembuat
        WHERE 1=1`;
-    const params = [req.user.id_user];
+    // id_user dipakai dua kali: untuk sudah_gabung dan peran_saya
+    const params = [req.user.id_user, req.user.id_user];
     if (kategori && kategori !== 'Semua') {
       sql += ' AND g.kategori = ?';
       params.push(kategori);
@@ -684,7 +687,16 @@ app.get('/groups', authMiddleware, async (req, res) => {
     }
     sql += ' ORDER BY g.tanggal_dibuat DESC';
     const [rows] = await pool.query(sql, params);
-    return res.json({ groups: rows });
+
+    // Normalkan sudah_gabung ke boolean JS agar tidak bergantung pada driver mysql2
+    const groups = rows.map((g) => ({
+      ...g,
+      sudah_gabung: Boolean(g.sudah_gabung),
+      jumlah_anggota: Number(g.jumlah_anggota) || 0,
+      peran_saya: g.peran_saya || null,
+    }));
+
+    return res.json({ groups });
   } catch (error) {
     console.error('❌ Error /groups:', error.message);
     return res.status(500).json({ pesan: 'Terjadi kesalahan pada server.' });
@@ -695,7 +707,10 @@ app.get('/groups', authMiddleware, async (req, res) => {
 app.get('/groups/:id', authMiddleware, async (req, res) => {
   try {
     const [groups] = await pool.query(
-      `SELECT g.*, u.nama_lengkap AS pembuat FROM \`groups\` g JOIN users u ON u.id_user = g.id_pembuat WHERE g.id_group = ?`,
+      `SELECT g.*,
+        u.nama_lengkap AS pembuat,
+        (SELECT COUNT(*) FROM group_members gm WHERE gm.id_group = g.id_group) AS jumlah_anggota
+       FROM \`groups\` g JOIN users u ON u.id_user = g.id_pembuat WHERE g.id_group = ?`,
       [req.params.id]
     );
     if (groups.length === 0) {
@@ -708,7 +723,11 @@ app.get('/groups/:id', authMiddleware, async (req, res) => {
       [req.params.id]
     );
     const [mine] = await pool.query('SELECT peran FROM group_members WHERE id_group = ? AND id_user = ?', [req.params.id, req.user.id_user]);
-    return res.json({ group: groups[0], members, peran_saya: mine.length > 0 ? mine[0].peran : null });
+    const group = {
+      ...groups[0],
+      jumlah_anggota: Number(groups[0].jumlah_anggota) || 0,
+    };
+    return res.json({ group, members, peran_saya: mine.length > 0 ? mine[0].peran : null });
   } catch (error) {
     console.error('❌ Error /groups/:id:', error.message);
     return res.status(500).json({ pesan: 'Terjadi kesalahan pada server.' });
@@ -757,12 +776,13 @@ app.post('/groups/:id/join', authMiddleware, async (req, res) => {
     if (groups.length === 0) {
       return res.status(404).json({ pesan: 'Grup tidak ditemukan.' });
     }
-    const [existing] = await pool.query('SELECT id_member FROM group_members WHERE id_group = ? AND id_user = ?', [req.params.id, req.user.id_user]);
+    const [existing] = await pool.query('SELECT id_member, peran FROM group_members WHERE id_group = ? AND id_user = ?', [req.params.id, req.user.id_user]);
     if (existing.length > 0) {
-      return res.status(400).json({ pesan: 'Anda sudah tergabung di grup ini.' });
+      // Sudah bergabung — kembalikan sukses agar frontend tidak error saat retry
+      return res.json({ pesan: 'Anda sudah tergabung di grup ini.', sudah_gabung: true, peran: existing[0].peran, id_group: Number(req.params.id) });
     }
     await pool.query('INSERT INTO group_members (id_group, id_user, peran) VALUES (?, ?, ?)', [req.params.id, req.user.id_user, 'anggota']);
-    return res.json({ pesan: 'Berhasil bergabung ke grup.' });
+    return res.json({ pesan: 'Berhasil bergabung ke grup.', sudah_gabung: true, peran: 'anggota', id_group: Number(req.params.id) });
   } catch (error) {
     console.error('❌ Error POST /groups/:id/join:', error.message);
     return res.status(500).json({ pesan: 'Terjadi kesalahan pada server.' });
@@ -952,11 +972,29 @@ app.get('/reports/monthly', authMiddleware, async (req, res) => {
       [req.user.id_user, bulanY, bulanM]
     );
     // Berat terkini dari user_profiles sebagai fallback
-    const [profil] = await pool.query('SELECT berat FROM user_profiles WHERE id_user = ?', [req.user.id_user]);
+    const [profil] = await pool.query('SELECT berat, updated_at FROM user_profiles WHERE id_user = ?', [req.user.id_user]);
     // Hitung selisih berat dalam bulan ini
     let beratDelta = null;
     if (weightRows.length >= 2) {
       beratDelta = Number(weightRows[weightRows.length - 1].berat) - Number(weightRows[0].berat);
+    }
+
+    // Jika weight_history kosong tapi profil punya berat, seed dengan data profil
+    // agar grafik bisa menampilkan minimal satu titik
+    let weightHistory = weightRows;
+    let beratSaatIni  = weightRows.length > 0
+      ? weightRows[weightRows.length - 1].berat
+      : profil[0]?.berat || null;
+
+    if (weightHistory.length === 0 && profil[0]?.berat) {
+      const profilDate = profil[0].updated_at
+        ? new Date(profil[0].updated_at).toISOString().slice(0, 10)
+        : new Date().toISOString().slice(0, 10);
+      const [py, pm] = profilDate.split('-').map(Number);
+      if (py === Number(bulanY) && pm === Number(bulanM)) {
+        weightHistory = [{ berat: profil[0].berat, tanggal: profilDate }];
+        beratSaatIni  = profil[0].berat;
+      }
     }
 
     return res.json({
@@ -964,11 +1002,9 @@ app.get('/reports/monthly', authMiddleware, async (req, res) => {
       summary: summary[0],
       hari_latihan: days,
       history,
-      berat_saat_ini: weightRows.length > 0
-        ? weightRows[weightRows.length - 1].berat
-        : profil[0]?.berat || null,
-      berat_delta: beratDelta,
-      weight_history: weightRows,
+      berat_saat_ini: beratSaatIni,
+      berat_delta:    beratDelta,
+      weight_history: weightHistory,
     });
   } catch (error) {
     console.error('❌ Error GET /reports/monthly:', error.message);

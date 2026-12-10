@@ -3,10 +3,11 @@ import { View, Text, StyleSheet } from 'react-native';
 import { useLocalSearchParams, useFocusEffect, router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { api } from '../../api';
-import { getCachedGroups } from '../../localStore';
+import { getCachedGroups, cacheGroups } from '../../localStore';
 import { Screen, Card, Badge, Button, Loading, EmptyState, SectionHeader } from '../../components/ui';
 import { colors, typography } from '../../theme';
 import { useAuth } from '../../context/AuthContext';
+
 export default function GroupDetailScreen() {
   const { id } = useLocalSearchParams();
   const { isOnline, user } = useAuth();
@@ -22,20 +23,23 @@ export default function GroupDetailScreen() {
     setLoading(true);
     try {
       const res = await api.getGroup(id);
-      setGroup(res.group);
+      setGroup({ ...res.group, jumlah_anggota: Number(res.group?.jumlah_anggota) || 0 });
       setMembers(res.members || []);
       setPeranSaya(res.peran_saya);
     } catch (e) {
       // fallback ke cache per-user
-      const cached = await getCachedGroups(userId);
-      const g = cached.find((x) => String(x.id_group) === String(id));
-      setGroup(g || null);
-      setMembers([]);
-      setPeranSaya(g ? !!g.sudah_gabung : false);
+      try {
+        const cached = await getCachedGroups(userId);
+        const g = cached.find((x) => String(x.id_group) === String(id));
+        setGroup(g || null);
+        setMembers([]);
+        // Gunakan peran_saya dari cache jika ada
+        setPeranSaya(g?.peran_saya || (g?.sudah_gabung ? 'anggota' : null));
+      } catch {}
     } finally {
       setLoading(false);
     }
-  }, [id]);
+  }, [id, userId]);
 
   useFocusEffect(
     useCallback(() => {
@@ -43,14 +47,54 @@ export default function GroupDetailScreen() {
     }, [load])
   );
 
+  // ── Perbarui cache lokal agar groups.js langsung reflect perubahan ────────
+  async function updateCacheAfterJoin(groupData, peran) {
+    try {
+      const cached = await getCachedGroups(userId);
+      const idx    = cached.findIndex((g) => String(g.id_group) === String(id));
+      const updated = {
+        ...(groupData || {}),
+        id_group:       Number(id),
+        sudah_gabung:   true,
+        peran_saya:     peran,
+        jumlah_anggota: (Number(groupData?.jumlah_anggota) || 0) + (idx === -1 ? 1 : 0),
+      };
+      if (idx !== -1) {
+        cached[idx] = { ...cached[idx], ...updated };
+      } else {
+        cached.unshift(updated);
+      }
+      await cacheGroups(userId, cached);
+    } catch {}
+  }
+
+  async function updateCacheAfterLeave() {
+    try {
+      const cached = await getCachedGroups(userId);
+      const idx    = cached.findIndex((g) => String(g.id_group) === String(id));
+      if (idx !== -1) {
+        cached[idx] = {
+          ...cached[idx],
+          sudah_gabung:   false,
+          peran_saya:     null,
+          jumlah_anggota: Math.max((Number(cached[idx].jumlah_anggota) || 1) - 1, 0),
+        };
+        await cacheGroups(userId, cached);
+      }
+    } catch {}
+  }
+
   async function handleJoin() {
     if (!isOnline) {
       setGroupError('Bergabung memerlukan koneksi ke server.');
       return;
     }
     setBusy(true);
+    setGroupError(null);
     try {
       await api.joinGroup(id);
+      // Perbarui cache agar groups.js langsung menampilkan grup ini
+      await updateCacheAfterJoin(group, 'anggota');
       await load();
       router.replace({
         pathname: '/group/chat',
@@ -68,8 +112,11 @@ export default function GroupDetailScreen() {
       return;
     }
     setBusy(true);
+    setGroupError(null);
     try {
       await api.leaveGroup(id);
+      // Perbarui cache agar groups.js langsung menghapus dari "Grup yang kamu ikuti"
+      await updateCacheAfterLeave();
       await load();
     } catch (e) {
       setGroupError(e.message);

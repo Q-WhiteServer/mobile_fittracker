@@ -7,6 +7,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import { api } from '../../api';
+import { getCachedGroups, cacheGroups } from '../../localStore';
 import { useAuth } from '../../context/AuthContext';
 
 const MINT = '#10B981';
@@ -21,7 +22,8 @@ const TEXT_MUTED = '#6B7280';
 const KATEGORI = ['Kekuatan', 'Lari', 'Yoga', 'Bersepeda', 'Umum'];
 
 export default function GroupCreateScreen() {
-  const { isOnline } = useAuth();
+  const { isOnline, user } = useAuth();
+  const userId = user?.id_user;
   const [nama,     setNama]     = useState('');
   const [deskripsi,setDeskripsi]= useState('');
   const [kategori, setKategori] = useState('Kekuatan');
@@ -37,27 +39,53 @@ export default function GroupCreateScreen() {
       Alert.alert('Peringatan', 'Nama grup maksimal 40 karakter.');
       return;
     }
-    if (!isOnline) {
-      Alert.alert(
-        'Tidak Ada Koneksi',
-        'Membuat grup memerlukan koneksi ke server. Pastikan backend sedang berjalan.',
-        [{ text: 'OK' }]
-      );
-      return;
-    }
     setSaving(true);
     try {
       const res = await api.createGroup({
         nama_group: nama.trim(),
-        deskripsi: deskripsi.trim(),
+        deskripsi:  deskripsi.trim(),
         kategori,
         privasi,
       });
+
+      // Tambahkan grup baru ke cache per-userId agar langsung muncul
+      // di "Grup yang kamu ikuti" saat kembali ke halaman Komunitas
+      if (res?.id_group && userId) {
+        try {
+          const cached = await getCachedGroups(userId);
+          const already = cached.some((g) => g.id_group === res.id_group);
+          if (!already) {
+            cached.unshift({
+              id_group:       res.id_group,
+              nama_group:     nama.trim(),
+              deskripsi:      deskripsi.trim() || null,
+              kategori,
+              privasi,
+              id_pembuat:     userId,
+              jumlah_anggota: 1,
+              sudah_gabung:   true,
+              peran_saya:     'admin',
+              tanggal_dibuat: new Date().toISOString(),
+            });
+            await cacheGroups(userId, cached);
+          }
+        } catch {}
+      }
+
       Alert.alert('Berhasil', 'Grup berhasil dibuat!', [
         { text: 'OK', onPress: () => router.replace(`/group/${res.id_group}`) },
       ]);
     } catch (e) {
-      Alert.alert('Gagal', e.message);
+      console.error('[GroupCreate] Gagal membuat grup:', e.message, e);
+      if (e.isNetwork || e.isTimeout) {
+        Alert.alert(
+          'Koneksi Bermasalah',
+          'Tidak dapat terhubung ke server saat ini. Pastikan backend sudah berjalan dan coba lagi.',
+          [{ text: 'OK' }]
+        );
+      } else {
+        Alert.alert('Gagal Membuat Grup', e.message || 'Terjadi kesalahan pada server.');
+      }
     } finally {
       setSaving(false);
     }

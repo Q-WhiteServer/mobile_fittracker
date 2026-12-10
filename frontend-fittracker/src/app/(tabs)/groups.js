@@ -10,12 +10,21 @@ import { Button, Field, Loading } from '../../components/ui';
 import { colors, typography } from '../../theme';
 import { useAuth } from '../../context/AuthContext';
 
+// ── Helper: normalisasi field grup dari server agar tipe konsisten ────────────
+function normalizeGroup(g) {
+  return {
+    ...g,
+    sudah_gabung:   Boolean(g.sudah_gabung),
+    jumlah_anggota: Number(g.jumlah_anggota) || 0,
+    peran_saya:     g.peran_saya || null,
+  };
+}
+
 export default function GroupsScreen() {
-  const { isOnline, user } = useAuth();
+  const { isOnline, checkOnline, user } = useAuth();
   const userId = user?.id_user;
   const [groups,  setGroups]  = useState([]);
   const [loading, setLoading] = useState(true);
-  const [offline, setOffline] = useState(false);
   const [showCreate, setShowCreate] = useState(false);
   const [nama,      setNama]      = useState('');
   const [deskripsi, setDeskripsi] = useState('');
@@ -23,75 +32,117 @@ export default function GroupsScreen() {
   const [newActivityCount, setNewActivityCount] = useState(0);
   const [communityOn,      setCommunityOn]      = useState(true);
 
-  // Hanya tampilkan grup yang sudah diikuti user (sudah_gabung = true)
-  const myGroups = groups.filter((g) => g.sudah_gabung);
+  // offline diambil dari AuthContext — sumber tunggal kebenaran status koneksi
+  const offline = !isOnline;
 
+  // ── Bagian "Grup yang kamu ikuti": sudah_gabung === true (boolean) ────────
+  // Juga tampilkan grup di mana user adalah admin (peran_saya = 'admin')
+  const myGroups = groups.filter((g) => g.sudah_gabung === true || g.peran_saya === 'admin' || g.peran_saya === 'anggota');
+  // Rekomendasi: grup yang belum diikuti sama sekali
+  const otherGroups = groups.filter((g) => !g.sudah_gabung && !g.peran_saya);
+
+  // ── Load: cache dulu → server → update cache per-userId ──────────────────
   const load = useCallback(async () => {
     setLoading(true);
-    // 1. Muat cache lokal per-user dulu (instan)
+
+    // 1. Tampilkan cache lokal segera (hindari layar kosong)
     try {
       const cached = await getCachedGroups(userId);
-      if (cached.length > 0) { setGroups(cached); setLoading(false); }
+      if (cached.length > 0) {
+        setGroups(cached.map(normalizeGroup));
+        setLoading(false);
+      }
     } catch {}
 
     // 2. Baca toggle komunitas
     let enabled = true;
     try { enabled = await getCommunityEnabled(userId); setCommunityOn(enabled); } catch {}
 
-    // 3. Ambil dari server (timeout 6 detik)
+    // 3. Ambil dari server (timeout 5 detik)
     try {
-      const timeout = new Promise((_, r) => setTimeout(() => r(new Error('timeout')), 3000));
+      const timeout = new Promise((_, r) => setTimeout(() => r(new Error('timeout')), 5000));
       const res = await Promise.race([api.getGroups(), timeout]);
-      const fresh = res.groups || [];
+      const fresh = (res.groups || []).map(normalizeGroup);
 
-      // Hitung grup baru dibanding cache
+      // Hitung grup baru dibanding cache (untuk badge lonceng)
       try {
         const cached = await getCachedGroups(userId);
         const cachedIds = new Set(cached.map((g) => g.id_group));
         const newCount = fresh.filter((g) => !cachedIds.has(g.id_group)).length;
         if (newCount > 0) {
-          setNewActivityCount(newCount);
+          setNewActivityCount((prev) => prev + newCount);
           if (enabled) sendCommunityNotification('new_activity', `${newCount} grup baru`).catch(() => {});
         }
       } catch {}
 
       setGroups(fresh);
+      // Simpan ke cache per-userId agar tersedia saat offline
       await cacheGroups(userId, fresh);
-      setOffline(false);
     } catch {
-      setOffline(true);
+      // Server tidak merespons — tampilkan data dari cache (sudah diset di atas)
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [userId]);
 
+  // ── useFocusEffect: reload setiap kali layar fokus (kembali dari detail/chat)
   useFocusEffect(
     useCallback(() => {
-      load();
+      checkOnline().then(() => load());
       setNewActivityCount(0);
-    }, [load])
+    }, [load, checkOnline])
   );
 
+  // ── Buat grup baru ────────────────────────────────────────────────────────
   async function handleCreate() {
     if (!nama.trim()) {
       Alert.alert('Peringatan', 'Nama grup wajib diisi.');
       return;
     }
-    if (offline) {
-      Alert.alert('Offline', 'Membuat grup memerlukan koneksi ke server.');
-      return;
-    }
     setSaving(true);
     try {
       const groupName = nama.trim();
-      await api.createGroup({ nama_group: groupName, deskripsi: deskripsi.trim() });
+      const res = await api.createGroup({ nama_group: groupName, deskripsi: deskripsi.trim() });
       setNama('');
       setDeskripsi('');
       setShowCreate(false);
+
+      // Optimistic update: tambahkan grup baru ke state sebelum reload selesai
+      // sehingga langsung muncul di "Grup yang kamu ikuti"
+      if (res?.id_group) {
+        const newGroup = normalizeGroup({
+          id_group:       res.id_group,
+          nama_group:     groupName,
+          deskripsi:      deskripsi.trim() || null,
+          kategori:       'Umum',
+          privasi:        'publik',
+          id_pembuat:     userId,
+          jumlah_anggota: 1,
+          sudah_gabung:   true,
+          peran_saya:     'admin',
+          tanggal_dibuat: new Date().toISOString(),
+        });
+        setGroups((prev) => {
+          // Jangan duplikat jika sudah ada
+          if (prev.some((g) => g.id_group === res.id_group)) return prev;
+          return [newGroup, ...prev];
+        });
+      }
+
+      // Reload dari server + perbarui cache
       await load();
       if (communityOn) sendCommunityNotification('create', groupName).catch(() => {});
     } catch (e) {
-      Alert.alert('Gagal', e.message);
+      console.error('[GroupsScreen] Gagal membuat grup:', e.message, e);
+      if (e.isNetwork || e.isTimeout) {
+        Alert.alert(
+          'Koneksi Bermasalah',
+          'Tidak dapat terhubung ke server. Pastikan backend sudah berjalan dan coba lagi.',
+          [{ text: 'OK' }]
+        );
+      } else {
+        Alert.alert('Gagal', e.message || 'Terjadi kesalahan pada server.');
+      }
     } finally {
       setSaving(false);
     }
@@ -202,7 +253,7 @@ export default function GroupsScreen() {
       )}
 
       {/* ── Semua Grup Publik (jika online dan ada yang belum diikuti) ── */}
-      {!offline && !loading && groups.filter((g) => !g.sudah_gabung).length > 0 && (
+      {!offline && !loading && otherGroups.length > 0 && (
         <>
           <View style={[styles.sectionHeaderRow, { marginTop: 16 }]}>
             <Text style={styles.sectionTitle}>Rekomendasi grup</Text>
@@ -210,7 +261,7 @@ export default function GroupsScreen() {
               <Text style={styles.linkSemua}>Lihat semua</Text>
             </Pressable>
           </View>
-          {groups.filter((g) => !g.sudah_gabung).slice(0, 3).map((g) => (
+          {otherGroups.slice(0, 3).map((g) => (
             <Pressable key={g.id_group} onPress={() => router.push(`/group/${g.id_group}`)}>
               <View style={styles.groupCard}>
                 <View style={[styles.groupAvatar, { backgroundColor: '#E0F2FE' }]}>

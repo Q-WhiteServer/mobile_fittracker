@@ -2,7 +2,7 @@
  * reports.js — Halaman Laporan
  * Menampilkan ringkasan metrik, kalender latihan interaktif,
  * grafik berat badan, dan riwayat latihan.
- * Data dari API; fallback ke mock saat offline.
+ * Data dari API; fallback ke cache lokal saat offline.
  */
 
 import { useState, useCallback } from 'react';
@@ -15,7 +15,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from 'expo-router';
 import { api } from '../../api';
-import { saveWeight as saveWeightLocal } from '../../localStore';
+import { saveWeight as saveWeightLocal, getLogs, getCachedWeights, getProfile, computeAutoWeight } from '../../localStore';
 import { useAuth } from '../../context/AuthContext';
 
 // ── Palet ─────────────────────────────────────────────────────────────────────
@@ -38,11 +38,6 @@ const DAYS_SHORT = ['Sen','Sel','Rab','Kam','Jum','Sab','Min'];
 const SCREEN_W = Dimensions.get('window').width;
 const CHART_H  = 140;
 const CHART_W  = SCREEN_W - 64;
-
-// ── Mock data fallback ────────────────────────────────────────────────────────
-const MOCK_LATIHAN_DAYS = new Set([1, 3, 5, 7, 9, 10, 12, 13]);
-const MOCK_WEIGHT_POINTS = [];   // kosong → user diminta catat berat sendiri
-const MOCK_RIWAYAT       = [];   // kosong → tampil "belum ada" jika tidak ada API data
 
 // ── Helper: hitung delta berat per minggu dari array weight_history ───────────
 // Mengelompokkan entri berat ke minggu ISO dan menghitung selisih awal→akhir
@@ -81,8 +76,11 @@ function daysInMonth(y, m)  { return new Date(y, m, 0).getDate(); }
 function firstWeekday(y, m) { const d = new Date(y, m-1, 1).getDay(); return d === 0 ? 6 : d-1; }
 
 // ── Line Chart (pure View, tanpa library) ─────────────────────────────────────
-function LineChart({ points }) {
-  if (!points || points.length < 2) {
+// Props:
+//   points       — array {berat, tanggal}
+//   profileBerat — berat awal dari user_profiles (untuk titik baseline jika hanya 1 data)
+function LineChart({ points, profileBerat }) {
+  if (!points || points.length === 0) {
     return (
       <View style={ch.empty}>
         <Ionicons name="scale-outline" size={30} color={BORDER} />
@@ -91,21 +89,75 @@ function LineChart({ points }) {
     );
   }
 
-  const values = points.map((p) => Number(p.berat));
+  // Satu titik nyata — bangun grafik 2-titik:
+  //   Titik 1: berat profil awal (atau berat titik itu sendiri jika tidak ada baseline)
+  //   Titik 2: berat titik nyata hari ini
+  let chartPoints = points;
+  if (points.length === 1) {
+    const realPt   = points[0];
+    const realBerat = Number(realPt.berat);
+    const baseline  = profileBerat != null ? Number(profileBerat) : null;
+
+    if (baseline != null && Math.abs(baseline - realBerat) >= 0.05) {
+      // Buat titik awal dengan tanggal awal minggu
+      const realDate  = new Date(realPt.tanggal || new Date().toISOString().slice(0, 10));
+      const dow       = realDate.getDay();
+      const daysBack  = dow === 0 ? 6 : dow - 1; // Senin = hari pertama
+      const startDate = new Date(realDate);
+      startDate.setDate(realDate.getDate() - daysBack);
+      const startTanggal = startDate.toISOString().slice(0, 10);
+      chartPoints = [
+        { berat: baseline, tanggal: startTanggal, _synthetic: true },
+        realPt,
+      ];
+    }
+    // Jika baseline sama dengan realBerat, atau tidak ada baseline,
+    // lanjut render titik tunggal di tengah grafik
+    if (chartPoints.length === 1) {
+      const val = realBerat;
+      const parts = (realPt.tanggal || '').split('-').map(Number);
+      const mo = parts[1] || 1;
+      const d  = parts[2] || 1;
+      const label = `${d} ${MONTHS[mo - 1]?.slice(0, 3) || ''}`;
+      return (
+        <View>
+          <View style={[ch.area, { height: CHART_H + 24, alignItems: 'center', justifyContent: 'center' }]}>
+            <View style={[ch.dot, { position: 'relative', left: 'auto', top: 'auto', marginBottom: 8 }]} />
+            <Text style={{ fontSize: 20, fontWeight: 'bold', color: MINT }}>{val.toFixed(1)} kg</Text>
+            <Text style={{ fontSize: 11, color: MUTED, marginTop: 4 }}>{label}</Text>
+          </View>
+          <Text style={ch.subLabel}>Berat badan (kg) • catat lebih banyak sesi untuk melihat grafik</Text>
+        </View>
+      );
+    }
+  }
+
+  const values = chartPoints.map((p) => Number(p.berat));
   const minV   = Math.floor(Math.min(...values) * 2) / 2 - 0.5;
   const maxV   = Math.ceil(Math.max(...values)  * 2) / 2 + 0.5;
   const rangeV = maxV - minV || 1;
 
   const toY = (v) => CHART_H - ((v - minV) / rangeV) * CHART_H;
-  const toX = (i) => (i / (points.length - 1)) * (CHART_W - 20) + 10;
+  const toX = (i) => (i / (chartPoints.length - 1)) * (CHART_W - 20) + 10;
 
   const yLabels = [maxV, (maxV + minV) / 2, minV].map((v) => ({
     v: v.toFixed(1).replace('.', ','), y: toY(v),
   }));
-  const xLabels = points.map((p, i) => {
-    const [, mo, d] = p.tanggal.split('-').map(Number);
-    return { label: `${d} ${MONTHS[mo-1].slice(0,3)}`, x: toX(i) };
+  const xLabels = chartPoints.map((p, i) => {
+    const parts = (p.tanggal || '').split('-').map(Number);
+    const mo = parts[1] || 1;
+    const d  = parts[2] || i + 1;
+    return { label: p._synthetic ? 'Awal' : `${d} ${MONTHS[mo - 1]?.slice(0, 3) || ''}`, x: toX(i) };
   });
+
+  // Build sub-label dari rentang tanggal aktual
+  const firstPt  = chartPoints[0];
+  const lastPt   = chartPoints[chartPoints.length - 1];
+  const fParts   = (firstPt.tanggal || '').split('-').map(Number);
+  const lParts   = (lastPt.tanggal  || '').split('-').map(Number);
+  const fLabel   = `${fParts[2] || ''} ${MONTHS[(fParts[1] || 1) - 1] || ''}`;
+  const lLabel   = `${lParts[2] || ''} ${MONTHS[(lParts[1] || 1) - 1] || ''} ${lParts[0] || ''}`;
+  const chartSubLabel = `Berat badan (kg) • ${fLabel} – ${lLabel}`;
 
   return (
     <View>
@@ -117,7 +169,7 @@ function LineChart({ points }) {
           <Text key={`y-${yl.v}`} style={[ch.yLabel, { top: yl.y - 8 }]}>{yl.v}</Text>
         ))}
         {/* Area fill */}
-        {points.map((_, i) => {
+        {chartPoints.map((_, i) => {
           if (i === 0) return null;
           const x1 = toX(i-1), y1 = toY(values[i-1]);
           const x2 = toX(i),   y2 = toY(values[i]);
@@ -130,7 +182,7 @@ function LineChart({ points }) {
           );
         })}
         {/* Garis */}
-        {points.map((_, i) => {
+        {chartPoints.map((_, i) => {
           if (i === 0) return null;
           const x1 = toX(i-1), y1 = toY(values[i-1]);
           const x2 = toX(i),   y2 = toY(values[i]);
@@ -154,15 +206,15 @@ function LineChart({ points }) {
           );
         })}
         {/* Titik */}
-        {points.map((_, i) => (
+        {chartPoints.map((_, i) => (
           <View key={`d-${i}`} style={[ch.dot, { left: toX(i)-5, top: toY(values[i])-5 }]} />
         ))}
         {/* Label X */}
         {xLabels.map((xl) => (
-          <Text key={`x-${xl.label}`} style={[ch.xLabel, { left: xl.x - 20 }]}>{xl.label}</Text>
+          <Text key={`x-${xl.label}-${xl.x}`} style={[ch.xLabel, { left: xl.x - 20 }]}>{xl.label}</Text>
         ))}
       </View>
-      <Text style={ch.subLabel}>Berat badan (kg) • 1–14 Oktober 2026</Text>
+      <Text style={ch.subLabel}>{chartSubLabel}</Text>
     </View>
   );
 }
@@ -190,24 +242,9 @@ export default function ReportsScreen() {
   const [year,  setYear]  = useState(now.getFullYear());
   const [month, setMonth] = useState(now.getMonth() + 1);
 
-  // Langsung tampil dengan mock data — update di background dari server
-  const [data, setData] = useState({
-    bulan: `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}`,
-    summary: { total_sesi: 8, total_durasi_detik: 12840, estimasi_kalori: 1460 },
-    hari_latihan: [...MOCK_LATIHAN_DAYS].map((h) => ({ hari: h, sesi: 1 })),
-    history: MOCK_RIWAYAT.map((r, i) => ({
-      id_log: i + 1,
-      tanggal: `2026-10-${String(13 - i).padStart(2, '0')}`,
-      jumlah_set: 3, reps: 12,
-      durasi: i === 0 ? 1440 : i === 1 ? 1800 : 1500,
-      beban: 0, catatan: null,
-      nama_gerakan: r.nama, kategori: 'Kekuatan', nama_plan: null,
-    })),
-    berat_saat_ini: 67.8,
-    berat_delta: -1.2,
-    weight_history: MOCK_WEIGHT_POINTS,
-  });
-  const [loading, setLoading] = useState(false);
+  // State data laporan — kosong di awal, diisi dari API + cache lokal
+  const [data, setData] = useState(null);
+  const [loading, setLoading] = useState(true);
 
   const [selectedDate,    setSelectedDate]    = useState(null);
   const [showWeightModal, setShowWeightModal] = useState(false);
@@ -218,19 +255,169 @@ export default function ReportsScreen() {
   const isAtOrPastNow = year > now.getFullYear() ||
     (year === now.getFullYear() && month >= now.getMonth() + 1);
 
+  // ── Fungsi load: gabungkan data API dengan cache lokal ────────────────────
+  const loadData = useCallback(async () => {
+    setLoading(true);
+    try {
+      // 1. Coba ambil dari API
+      const timeout = new Promise((_, r) => setTimeout(() => r(new Error('timeout')), 6000));
+      const res = await Promise.race([api.getMonthlyReport(bulanStr), timeout]);
+      if (res) {
+        // Merge dengan log lokal untuk menghindari data hilang saat offline sebelumnya
+        const localLogs = userId ? await getLogs(userId) : [];
+        const localInMonth = localLogs.filter((l) => {
+          const d = (l.tanggal || '').slice(0, 7);
+          return d === bulanStr;
+        });
+
+        // Gabungkan: log API (sudah disync) + log lokal yang belum ada di API
+        const apiIds = new Set((res.history || []).map((h) => String(h.id_log)));
+        const extraLocal = localInMonth
+          .filter((l) => !l.id_log || !apiIds.has(String(l.id_log)))
+          .map((l) => ({
+            id_log:       l.id     || l.id_log,
+            tanggal:      l.tanggal,
+            jumlah_set:   l.jumlah_set  || 0,
+            reps:         l.reps        || 0,
+            durasi:       l.durasi      || 0,
+            beban:        l.beban       || 0,
+            catatan:      l.catatan     || null,
+            nama_gerakan: l.nama_gerakan || null,
+            kategori:     l.kategori    || null,
+            nama_plan:    null,
+            _isLocal:     true,
+          }));
+
+        const mergedHistory = [...(res.history || []), ...extraLocal]
+          .sort((a, b) => (b.tanggal || '').localeCompare(a.tanggal || ''));
+
+        // Hitung ulang summary kalau ada log lokal tambahan
+        const extraSesi   = extraLocal.length;
+        const extraDurasi = extraLocal.reduce((s, l) => s + (l.durasi || 0), 0);
+        const extraKalori = extraLocal.reduce((s, l) => s + (l.jumlah_set || 0) * (l.reps || 1) * 0.3, 0);
+        const baseSummary = res.summary || { total_sesi: 0, total_durasi_detik: 0, estimasi_kalori: 0 };
+        const mergedSummary = {
+          total_sesi:          (baseSummary.total_sesi          || 0) + extraSesi,
+          total_durasi_detik:  (baseSummary.total_durasi_detik  || 0) + extraDurasi,
+          estimasi_kalori:     (baseSummary.estimasi_kalori     || 0) + extraKalori,
+        };
+
+        // Hari latihan: gabungkan dari API + lokal
+        const hariSet = new Set((res.hari_latihan || []).map((h) => Number(h.hari)));
+        extraLocal.forEach((l) => {
+          const d = Number((l.tanggal || '').split('-')[2]);
+          if (d) hariSet.add(d);
+        });
+        const mergedHariLatihan = [...hariSet].map((h) => ({ hari: h, sesi: 1 }));
+
+        // Ambil weight dari cache lokal jika API kosong, lalu seed dari profil jika masih kosong
+        let weightHistory = res.weight_history || [];
+        const localProfileOnline = userId ? await getProfile(userId) : null;
+        if (weightHistory.length === 0 && userId) {
+          const localWeights = await getCachedWeights(userId);
+          const fromCache = localWeights
+            .filter((w) => (w.tanggal || '').slice(0, 7) === bulanStr)
+            .map((w) => ({ berat: w.berat, tanggal: w.tanggal }));
+          if (fromCache.length > 0) {
+            weightHistory = fromCache;
+          } else if (localProfileOnline?.berat) {
+            const today = new Date().toISOString().slice(0, 10);
+            if (today.slice(0, 7) === bulanStr) {
+              weightHistory = [{ berat: Number(localProfileOnline.berat), tanggal: today }];
+            }
+          }
+        }
+
+        const beratNow = weightHistory.length > 0
+          ? weightHistory[weightHistory.length - 1].berat
+          : res.berat_saat_ini || null;
+
+        setData({
+          ...res,
+          summary:        mergedSummary,
+          history:        mergedHistory,
+          hari_latihan:   mergedHariLatihan,
+          weight_history: weightHistory,
+          berat_saat_ini: beratNow,
+          profile_berat:  localProfileOnline?.berat || res.berat_saat_ini || null,
+        });
+        // ✅ setLoading(false) harus selalu dipanggil — letakkan di sini agar
+        //    path sukses juga menghentikan spinner
+        setLoading(false);
+        return;
+      }
+    } catch { /* server offline — gunakan cache lokal */ }
+
+    // 2. Fallback penuh ke cache lokal
+    try {
+      const localLogs    = userId ? await getLogs(userId) : [];
+      const localWeights = userId ? await getCachedWeights(userId) : [];
+      // Ambil profil lokal — dideklarasikan di sini agar tersedia untuk setData
+      const localProfile = userId ? await getProfile(userId) : null;
+      const inMonth  = localLogs.filter((l) => (l.tanggal || '').slice(0, 7) === bulanStr);
+      let   inMonthW = localWeights.filter((w) => (w.tanggal || '').slice(0, 7) === bulanStr);
+
+      // Seed dari profil lokal jika tidak ada riwayat berat bulan ini
+      if (inMonthW.length === 0 && localProfile?.berat) {
+        const today = new Date().toISOString().slice(0, 10);
+        if (today.slice(0, 7) === bulanStr) {
+          inMonthW = [{ berat: Number(localProfile.berat), tanggal: today, _fromProfile: true }];
+        }
+      }
+
+      const totalSesi   = inMonth.length;
+      const totalDurasi = inMonth.reduce((s, l) => s + (l.durasi || 0), 0);
+      const totalKalori = inMonth.reduce((s, l) => s + (l.jumlah_set || 0) * (l.reps || 1) * 0.3, 0);
+      const hariSet     = new Set(inMonth.map((l) => Number((l.tanggal || '').split('-')[2])).filter(Boolean));
+      const historyMapped = inMonth
+        .map((l) => ({
+          id_log:       l.id     || l.id_log,
+          tanggal:      l.tanggal,
+          jumlah_set:   l.jumlah_set  || 0,
+          reps:         l.reps        || 0,
+          durasi:       l.durasi      || 0,
+          beban:        l.beban       || 0,
+          catatan:      l.catatan     || null,
+          nama_gerakan: l.nama_gerakan || null,
+          kategori:     l.kategori    || null,
+          nama_plan:    null,
+          _isLocal:     true,
+        }))
+        .sort((a, b) => (b.tanggal || '').localeCompare(a.tanggal || ''));
+
+      const beratNow = inMonthW.length > 0 ? inMonthW[inMonthW.length - 1].berat : null;
+      let beratDelta = null;
+      if (inMonthW.length >= 2) {
+        beratDelta = Number(inMonthW[inMonthW.length - 1].berat) - Number(inMonthW[0].berat);
+      }
+
+      setData({
+        bulan: bulanStr,
+        summary: { total_sesi: totalSesi, total_durasi_detik: totalDurasi, estimasi_kalori: totalKalori },
+        hari_latihan:   [...hariSet].map((h) => ({ hari: h, sesi: 1 })),
+        history:        historyMapped,
+        berat_saat_ini: beratNow,
+        berat_delta:    beratDelta,
+        weight_history: inMonthW.map((w) => ({ berat: w.berat, tanggal: w.tanggal })),
+        profile_berat:  localProfile?.berat || beratNow,
+      });
+    } catch { /* tidak ada data sama sekali — data tetap null */ }
+    finally {
+      // ✅ Spinner berhenti baik saat fallback berhasil maupun gagal
+      setLoading(false);
+    }
+  }, [bulanStr, userId]);
+
+  // Reload saat layar fokus ATAU saat bulan berubah.
+  // computeAutoWeight dijalankan PARALEL dengan loadData (bukan sequential)
+  // agar spinner tidak menunggu network weight sync selesai dulu.
   useFocusEffect(useCallback(() => {
-    let cancelled = false;
-    // Refresh dari server di background tanpa menampilkan spinner
-    // Data mock sudah tampil di layar, server hanya memperbarui jika berhasil
-    (async () => {
-      try {
-        const timeout = new Promise((_, r) => setTimeout(() => r(), 6000));
-        const res = await Promise.race([api.getMonthlyReport(bulanStr), timeout]);
-        if (!cancelled && res) setData(res);
-      } catch { /* server mati — tetap tampilkan mock */ }
-    })();
-    return () => { cancelled = true; };
-  }, [bulanStr]));
+    loadData(); // tampilkan data segera
+    // Hitung progres berat otomatis di background — tidak memblokir render
+    if (userId) {
+      computeAutoWeight(userId).catch(() => {});
+    }
+  }, [loadData, userId]));
 
   function prevMonth() {
     if (month === 1) { setMonth(12); setYear((y) => y-1); }
@@ -255,15 +442,11 @@ export default function ReportsScreen() {
     setSavingWeight(true);
     try {
       const tanggal = new Date().toISOString().slice(0, 10);
-      // Gunakan localStore.saveWeight — simpan lokal per-user + queue jika offline
       await saveWeightLocal(userId, v, tanggal);
       setShowWeightModal(false);
       setWeightInput('');
-      // Reload data laporan — coba dari API, fallback ke local
-      try {
-        const res = await api.getMonthlyReport(bulanStr);
-        setData(res);
-      } catch { /* offline — data laporan tetap dari cache */ }
+      // Reload laporan setelah menyimpan berat
+      await loadData();
     } catch (e) {
       Alert.alert('Gagal', e.message || 'Tidak dapat menyimpan berat badan.');
     } finally { setSavingWeight(false); }
@@ -280,28 +463,30 @@ export default function ReportsScreen() {
   const isCurrentMonth = year === now.getFullYear() && month === now.getMonth() + 1;
   const todayNum = isCurrentMonth ? now.getDate() : null;
 
-  // Set hari latihan: dari API atau mock
+  // Set hari latihan dari data (API + lokal sudah digabung di loadData)
   const hariLatihanSet = data?.hari_latihan
     ? new Set((data.hari_latihan).map((h) => Number(h.hari)))
-    : MOCK_LATIHAN_DAYS;
+    : new Set();
 
-  // ── Summary: API atau mock ────────────────────────────────────────────────
+  // ── Summary: dari data atau kosong ───────────────────────────────────────
   const summary    = data?.summary;
-  const totalSesi  = summary?.total_sesi   ?? 8;
+  const totalSesi  = summary?.total_sesi        ?? 0;
   const totalMenit = summary
     ? Math.round((summary.total_durasi_detik ?? 0) / 60)
-    : 214;
+    : 0;
   const totalKalori = summary
     ? Math.round(summary.estimasi_kalori ?? 0).toLocaleString('id-ID')
-    : '1.460';
+    : '0';
 
-  // ── Berat: API atau kosong ────────────────────────────────────────────────
-  const weightPoints   = data?.weight_history?.length ? data.weight_history : MOCK_WEIGHT_POINTS;
-  const beratNow       = data?.berat_saat_ini ? Number(data.berat_saat_ini) : null;
-  const beratDeltaRaw  = data?.berat_delta    ? Number(data.berat_delta)    : null;
+  // ── Berat: dari data atau kosong ──────────────────────────────────────────
+  const weightPoints   = data?.weight_history?.length ? data.weight_history : [];
+  const beratNow       = data?.berat_saat_ini != null ? Number(data.berat_saat_ini) : null;
+  const beratDeltaRaw  = data?.berat_delta    != null ? Number(data.berat_delta)    : null;
   const deltaMingguan  = hitungDeltaMingguan(weightPoints);
+  // Berat dasar dari profil — dipakai sebagai titik awal grafik jika baru ada 1 data
+  const profileBerat   = data?.profile_berat  != null ? Number(data.profile_berat)  : beratNow;
 
-  // ── Riwayat: dari API (bukan mock) ───────────────────────────────────────
+  // ── Riwayat: dari data (API + lokal sudah digabung) ───────────────────────
   const riwayatList = data?.history || [];
 
   // ── Render ────────────────────────────────────────────────────────────────
@@ -444,6 +629,7 @@ export default function ReportsScreen() {
             <View style={s.card}>
               <View style={s.cardTitleRow}>
                 <Text style={s.cardTitle}>Perkembangan berat</Text>
+                {/* Tombol + Catat tetap ada untuk input manual jika user ingin */}
                 <Pressable
                   style={s.addWeightBtn}
                   onPress={() => { setWeightInput(beratNow ? String(beratNow) : ''); setShowWeightModal(true); }}
@@ -458,7 +644,7 @@ export default function ReportsScreen() {
                   {/* Berat terkini + delta bulan */}
                   <View style={s.weightHeadRow}>
                     <Text style={s.weightVal}>{beratNow.toFixed(1).replace('.', ',')} kg</Text>
-                    {beratDeltaRaw !== null && (
+                    {beratDeltaRaw !== null && beratDeltaRaw !== 0 && (
                       <View style={[s.deltaBadge, beratDeltaRaw > 0 ? s.deltaBadgeUp : s.deltaBadgeDown]}>
                         <Ionicons
                           name={beratDeltaRaw > 0 ? 'trending-up' : 'trending-down'}
@@ -472,8 +658,8 @@ export default function ReportsScreen() {
                     )}
                   </View>
 
-                  {/* Grafik bulanan */}
-                  <LineChart points={weightPoints} />
+                  {/* Grafik bulanan — profileBerat dipakai sebagai titik baseline */}
+                  <LineChart points={weightPoints} profileBerat={profileBerat} />
 
                   {/* ── Ringkasan per minggu ── */}
                   {deltaMingguan.length > 0 && (
@@ -541,9 +727,12 @@ export default function ReportsScreen() {
                 riwayatList.slice(0, 15).map((h, idx, arr) => {
                   const menit  = h.durasi > 0 ? Math.round(h.durasi / 60) : null;
                   const kalori = Math.round((h.jumlah_set || 0) * (h.reps || 1) * 0.3);
+                  // Normalkan tanggal: ambil 10 karakter pertama (YYYY-MM-DD)
+                  const tglStr = h.tanggal ? String(h.tanggal).slice(0, 10) : null;
+                  const tglDisplay = tglStr || '—';
                   return (
                     <View
-                      key={h.id_log}
+                      key={h.id_log || `${tglStr}-${idx}`}
                       style={[
                         s.histRow,
                         idx < arr.length - 1 && { borderBottomWidth: 1, borderBottomColor: BORDER },
@@ -554,7 +743,7 @@ export default function ReportsScreen() {
                       </View>
                       <View style={{ flex: 1 }}>
                         <Text style={s.histName}>{h.nama_gerakan || h.nama_plan || 'Latihan'}</Text>
-                        <Text style={s.histDate}>{h.tanggal}</Text>
+                        <Text style={s.histDate}>{tglDisplay}</Text>
                         <Text style={s.histDetail}>
                           {h.jumlah_set || 0} set × {h.reps || 0} rep
                           {menit ? ` • ${menit} menit` : ''}
